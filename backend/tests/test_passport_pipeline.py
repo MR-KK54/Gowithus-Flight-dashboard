@@ -35,6 +35,44 @@ def test_protected_api_rejects_requests_without_authentication():
     assert response.json()["detail"] == "Authentication required."
 
 
+def test_protected_api_rejects_anonymous_supabase_users(monkeypatch):
+    class AuthResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"is_anonymous": True}
+
+    class AuthClient:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, *_args, **_kwargs):
+            return AuthResponse()
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "test-publishable-key")
+    monkeypatch.setattr("app.main.httpx.AsyncClient", AuthClient)
+    override = app.dependency_overrides.pop(require_authenticated_user)
+    try:
+        response = TestClient(app).post(
+            "/api/flights/check-live",
+            json={"flights": []},
+            headers={"Authorization": "Bearer test-access-token"},
+        )
+    finally:
+        app.dependency_overrides[require_authenticated_user] = override
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "An invited team account is required."
+
+
 def test_root_serves_built_frontend_with_runtime_supabase_config(monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "test-publishable-key")

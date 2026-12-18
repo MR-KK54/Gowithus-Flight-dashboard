@@ -6,12 +6,12 @@ A React/Vite dashboard with a FastAPI backend for passport, travel, and visa rec
 
 Before using this app with real records:
 
-1. In Supabase Authentication settings, disable public sign-ups and invite or provision only approved team accounts.
+1. In Supabase Authentication settings, disable public sign-ups and anonymous sign-ins; invite or provision only approved team accounts.
 2. Review the existing `public.passport_records`, `public.travel_events`, and `public.visa_records` schemas and their current policies. The migration at `supabase/migrations/20261218000000_team_only_access.sql` intentionally aborts before changing anything if a table is missing or any policy already exists. Review existing access controls manually rather than replacing them blindly.
 3. If the migration's preconditions are satisfied, apply it using the Supabase SQL editor. It enables RLS and grants all authenticated team accounts access to the shared team records; it grants no anonymous access.
 4. Configure the Supabase project URL and **publishable** key for the app. Never use a service-role key in the browser or in this deployment.
 
-The app has no sign-up UI. Its private routes verify the Supabase access token, and the dashboard is rendered only after sign-in. Browser-stored records are namespaced by Supabase user ID. Invited users share the same database records under the team-wide RLS policies.
+The app has no sign-up UI. Its private routes verify the Supabase access token and reject anonymous Supabase users; the dashboard is rendered only after sign-in. Browser-stored records are namespaced by Supabase user ID. Invited users share the same database records under the team-wide RLS policies.
 
 ## Deploy on Render
 

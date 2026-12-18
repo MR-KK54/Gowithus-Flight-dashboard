@@ -34,19 +34,37 @@ CREATE POLICY team_authenticated_access
     ON public.passport_records
     FOR ALL
     TO authenticated
-    USING (auth.uid() IS NOT NULL)
-    WITH CHECK (auth.uid() IS NOT NULL);
+    USING (
+        auth.uid() IS NOT NULL
+        AND auth.jwt() ->> 'is_anonymous' IS DISTINCT FROM 'true'
+    )
+    WITH CHECK (
+        auth.uid() IS NOT NULL
+        AND auth.jwt() ->> 'is_anonymous' IS DISTINCT FROM 'true'
+    );
 
 CREATE POLICY team_authenticated_access
     ON public.travel_events
     FOR ALL
     TO authenticated
-    USING (auth.uid() IS NOT NULL)
-    WITH CHECK (auth.uid() IS NOT NULL);
+    USING (
+        auth.uid() IS NOT NULL
+        AND auth.jwt() ->> 'is_anonymous' IS DISTINCT FROM 'true'
+    )
+    WITH CHECK (
+        auth.uid() IS NOT NULL
+        AND auth.jwt() ->> 'is_anonymous' IS DISTINCT FROM 'true'
+    );
 
 CREATE POLICY team_authenticated_access
     ON public.visa_records
     FOR ALL
     TO authenticated
-    USING (auth.uid() IS NOT NULL)
-    WITH CHECK (auth.uid() IS NOT NULL);
+    USING (
+        auth.uid() IS NOT NULL
+        AND auth.jwt() ->> 'is_anonymous' IS DISTINCT FROM 'true'
+    )
+    WITH CHECK (
+        auth.uid() IS NOT NULL
+        AND auth.jwt() ->> 'is_anonymous' IS DISTINCT FROM 'true'
+    );

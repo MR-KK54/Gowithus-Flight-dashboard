@@ -84,7 +84,10 @@ async def require_authenticated_user(
 
     if response.status_code != 200:
         raise HTTPException(status_code=401, detail="Invalid or expired session.")
-    return response.json()
+    user = response.json()
+    if user.get("is_anonymous") is True:
+        raise HTTPException(status_code=401, detail="An invited team account is required.")
+    return user
 
 
 class PassengerRecord(BaseModel):
