@@ -372,13 +372,19 @@ def process_passport_image(
 
     oriented_img, items, mrz = _auto_orient_and_ocr(working, auto_orient=auto_orient)
 
-    # Dedicated bottom-band MRZ pass if MRZ was not found or had check-digit failures
-    if not mrz.found or not all(mrz.checks.get(k, False) for k in ("passport_number", "date_of_birth", "expiry_date")):
+    # Dedicated bottom-band MRZ pass only for bio pages when MRZ was not found or had check-digit failures
+    prelim_type = _classify_page(items, mrz)
+    if prelim_type != "additional_page" and (
+        not mrz.found or not all(mrz.checks.get(k, False) for k in ("passport_number", "date_of_birth", "expiry_date"))
+    ):
         h, w = oriented_img.shape[:2]
         mrz_band = oriented_img[int(h * 0.65):h, 0:w]
         if mrz_band.size > 0:
+            scale = min(2.0, 2000.0 / max(1, w))
+            target_w = max(1, int(round(w * scale)))
+            target_h = max(1, int(round(mrz_band.shape[0] * scale)))
             mrz_band_up = enhance_for_ocr(
-                cv2.resize(mrz_band, (w * 2, mrz_band.shape[0] * 2), interpolation=cv2.INTER_CUBIC),
+                cv2.resize(mrz_band, (target_w, target_h), interpolation=cv2.INTER_CUBIC),
                 strong=True,
             )
             band_items = _run_rapidocr(mrz_band_up)

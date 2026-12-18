@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -226,7 +227,7 @@ async def scan_passport(
         raise HTTPException(status_code=413, detail="File exceeds 30 MB limit.")
 
     try:
-        pages = load_pages_from_bytes(file_bytes, filename)
+        pages = await run_in_threadpool(load_pages_from_bytes, file_bytes, filename)
     except Exception as exc:
         logger.warning("Failed to decode uploaded document (%s)", type(exc).__name__)
         raise HTTPException(status_code=400, detail=f"Could not read document: {exc}") from exc
@@ -255,8 +256,10 @@ async def scan_passport(
         # If user manually rotated or cropped, skip auto_orient so we respect their adjustment
         use_auto_orient = auto_orient and (rotation % 360 == 0) and (crop_box is None)
         try:
-            ocr_res = process_passport_image(img, auto_orient=use_auto_orient, enhance=enhance)
-            preview_url = image_to_base64_jpeg(ocr_res["processed_image"])
+            ocr_res = await run_in_threadpool(
+                process_passport_image, img, auto_orient=use_auto_orient, enhance=enhance
+            )
+            preview_url = await run_in_threadpool(image_to_base64_jpeg, ocr_res["processed_image"])
         except Exception as exc:
             logger.exception("OCR failed on page %s (%s)", idx, type(exc).__name__)
             raise HTTPException(status_code=500, detail=f"Passport OCR failed: {exc}") from exc

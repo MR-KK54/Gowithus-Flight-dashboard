@@ -17,7 +17,7 @@ except ImportError:
     HEIF_SUPPORTED = False
 
 
-def _cap_resolution(img: np.ndarray, max_side: int = 1800) -> np.ndarray:
+def _cap_resolution(img: np.ndarray, max_side: int = 1450) -> np.ndarray:
     """Downscale oversized images/pages to keep OCR fast and memory low."""
     h, w = img.shape[:2]
     longest = max(h, w)
@@ -40,8 +40,8 @@ def load_pages_from_bytes(file_bytes: bytes, filename: str, max_pages: int = 15)
             num_pages = min(len(doc), max_pages)
             for i in range(num_pages):
                 page = doc[i]
-                # Render at ~180 DPI (fast & memory-safe for cloud OCR)
-                zoom = 180.0 / 72.0
+                # Render at ~150 DPI (fast & memory-safe for cloud OCR)
+                zoom = 150.0 / 72.0
                 mat = fitz.Matrix(zoom, zoom)
                 pix = page.get_pixmap(matrix=mat, alpha=False)
                 img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n).copy()
