@@ -1048,9 +1048,6 @@ function PassportDashboard({ userId }) {
               <h1 className="text-sm font-extrabold tracking-tight text-[#00529B] sm:text-base">
                 Go With Us Holidays
               </h1>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#00AEEF]">
-                Travel • Passports • Visas • Boarding
-              </p>
             </div>
           </div>
 
@@ -1090,19 +1087,29 @@ function PassportDashboard({ userId }) {
               />
             </button>
 
-            <button
-              type="button"
-              onClick={async () => {
-                const { error } = await supabase.auth.signOut()
-                if (error) showToast(error.message, 'error')
-              }}
-              title="Logout"
-              aria-label="Logout"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-bold text-red-700 shadow-2xs transition hover:bg-red-100"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Logout</span>
-            </button>
+            <div className="flex flex-col items-end gap-1">
+              <div className="flex items-center gap-1.5 rounded-lg border border-sky-100 bg-sky-50/80 px-2 py-0.5">
+                <img
+                  src="/gowithus-logo.png"
+                  alt="GoWithUs Profile"
+                  className="h-4 w-4 rounded-full object-contain"
+                />
+                <span className="text-[11px] font-bold text-[#00529B]">GoWithUs</span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const { error } = await supabase.auth.signOut()
+                  if (error) showToast(error.message, 'error')
+                }}
+                title="Logout"
+                aria-label="Logout"
+                className="flex h-7 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-bold text-red-700 shadow-2xs transition hover:bg-red-100"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Logout</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -1229,18 +1236,6 @@ function PassportDashboard({ userId }) {
                 </span>
               </button>
             </nav>
-          </div>
-
-          <div className="border-t border-white/15 p-3.5">
-            <div className="rounded-xl border border-white/15 bg-white/10 p-3 text-xs text-sky-50 backdrop-blur-xs">
-              <p className="font-bold text-[#FACC15]">Our Services</p>
-              <p className="mt-1 text-[10px] leading-relaxed text-sky-100/90">
-                Air Tickets • Passport &amp; Visa • Hotel • Holidays • Cruises • Forex • Travel Insurance
-              </p>
-              <p className="mt-2 border-t border-white/15 pt-1.5 text-[10px] text-sky-200">
-                {confirmedRecords.length} customer(s) • {travelEvents.length} trip(s)
-              </p>
-            </div>
           </div>
         </aside>
 
