@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 from email.message import EmailMessage
+import gc
 import json
 import logging
 import os
@@ -244,6 +245,8 @@ async def scan_passport(
 
     for idx in target_indices:
         img = pages[idx]
+        if img is None:
+            continue
         if rotation % 360 != 0:
             img = rotate_image(img, rotation)
         if crop_box is not None:
@@ -251,8 +254,16 @@ async def scan_passport(
 
         # If user manually rotated or cropped, skip auto_orient so we respect their adjustment
         use_auto_orient = auto_orient and (rotation % 360 == 0) and (crop_box is None)
-        ocr_res = process_passport_image(img, auto_orient=use_auto_orient, enhance=enhance)
-        preview_url = image_to_base64_jpeg(ocr_res["processed_image"])
+        try:
+            ocr_res = process_passport_image(img, auto_orient=use_auto_orient, enhance=enhance)
+            preview_url = image_to_base64_jpeg(ocr_res["processed_image"])
+        except Exception as exc:
+            logger.exception("OCR failed on page %s (%s)", idx, type(exc).__name__)
+            raise HTTPException(status_code=500, detail=f"Passport OCR failed: {exc}") from exc
+        finally:
+            pages[idx] = None
+            del img
+            gc.collect()
 
         results.append({
             "page_index": idx,

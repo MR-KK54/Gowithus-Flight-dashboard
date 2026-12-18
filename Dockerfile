@@ -14,7 +14,8 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY backend/requirements.txt ./backend/requirements.txt
-RUN pip install --no-cache-dir -r backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt \
+    && python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR()"
 COPY backend/app ./backend/app
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
