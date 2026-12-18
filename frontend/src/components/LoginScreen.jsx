@@ -71,12 +71,7 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
             Authentication is not configured. Set the Supabase URL and publishable key before opening the dashboard.
           </div>
         ) : (
-          <>
-            <h2 className="mb-1 text-lg font-bold text-slate-900">Team sign in</h2>
-            <p className="mb-6 text-sm text-slate-500">
-              Access is limited to accounts invited by your team administrator.
-            </p>
-            <form className="space-y-4" onSubmit={handleSubmit}>
+          <form className="space-y-4" onSubmit={handleSubmit}>
               <label className="block text-sm font-semibold text-slate-700">
                 Email
                 <input
@@ -122,7 +117,6 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                 {isSubmitting ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
-          </>
         )}
       </section>
     </main>
