@@ -10,11 +10,9 @@ import {
   FileText,
   Loader2,
   MapPin,
-  Plane,
   RefreshCw,
   Ticket,
 } from 'lucide-react'
-import GoWithUs3DLogo from './GoWithUs3DLogo'
 import { apiFetch } from '../lib/supabase'
 
 function parseDepartureTimestamp(dateStr, timeStr) {
@@ -253,48 +251,6 @@ export default function DashboardSection({
 
   return (
     <div className="space-y-3.5">
-      {/* Go With Us 3D Travel Banner */}
-      <section className="travel-3d-hero relative overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-slate-50 to-slate-200 p-4 text-slate-900 sm:p-5">
-        <div className="pointer-events-none absolute -right-6 -top-6 h-36 w-36 rounded-full bg-slate-300/30 blur-xl" />
-        <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <Plane className="icon-live-plane h-4 w-4 text-slate-700" />
-              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-600">
-                Travel With Us • Explore With Us
-              </span>
-            </div>
-            <h2 className="mt-1.5 text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
-              Go With Us Holidays — Travel Operations Desk
-            </h2>
-            <p className="mt-0.5 text-[11px] text-slate-600 sm:text-xs">
-              Air Tickets • Passport &amp; Visa • Hotel • Holidays • Cruises • Forex • Travel Insurance
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-            <div className="w-28 shrink-0 sm:w-36">
-              <GoWithUs3DLogo />
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => onNavigate?.('upload')}
-              className="travel-3d-btn-gold rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-slate-800"
-            >
-              + New Customer
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewReport?.()}
-              className="travel-3d-btn-glass rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
-            >
-              Flight Report
-            </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* KPI Cards (compact 3D mini cards) */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="travel-3d-card rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
