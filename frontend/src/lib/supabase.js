@@ -1,14 +1,55 @@
 import { createClient } from '@supabase/supabase-js'
 
 const runtimeConfig = typeof window === 'undefined' ? {} : window.__GOWITHUS_CONFIG__ || {}
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || runtimeConfig.supabaseUrl
+const supabaseUrl =
+  import.meta.env.VITE_SUPABASE_URL ||
+  runtimeConfig.supabaseUrl ||
+  'https://veyiistgxpjwbjgxgyzg.supabase.co'
 const supabaseKey =
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || runtimeConfig.supabasePublishableKey
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  runtimeConfig.supabasePublishableKey ||
+  'sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal'
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey)
 
+const REMEMBER_ME_KEY = 'gowithus_remember_me'
+
+export function getRememberMePreference() {
+  if (typeof window === 'undefined') return true
+  return window.localStorage.getItem(REMEMBER_ME_KEY) !== 'false'
+}
+
+export function setRememberMePreference(remember) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(REMEMBER_ME_KEY, remember ? 'true' : 'false')
+}
+
+const authStorage =
+  typeof window === 'undefined'
+    ? undefined
+    : {
+        getItem: (key) =>
+          (getRememberMePreference() ? window.localStorage : window.sessionStorage).getItem(key),
+        setItem: (key, value) => {
+          const target = getRememberMePreference() ? window.localStorage : window.sessionStorage
+          const other = getRememberMePreference() ? window.sessionStorage : window.localStorage
+          other.removeItem(key)
+          target.setItem(key, value)
+        },
+        removeItem: (key) => {
+          window.localStorage.removeItem(key)
+          window.sessionStorage.removeItem(key)
+        },
+      }
+
 export const supabase = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseKey)
+  ? createClient(supabaseUrl, supabaseKey, {
+      auth: {
+        storage: authStorage,
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    })
   : null
 
 export async function apiFetch(input, init = {}) {

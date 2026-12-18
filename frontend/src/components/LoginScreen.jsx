@@ -1,13 +1,50 @@
 import { useState } from 'react'
 import { LoaderCircle, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { getRememberMePreference, setRememberMePreference } from '../lib/supabase'
+
+const REMEMBERED_EMAIL_KEY = 'gowithus_remembered_email'
 
 export default function LoginScreen({ onSignIn, error, configurationError = false }) {
-  const [email, setEmail] = useState('')
+  const [rememberMe, setRememberMe] = useState(() => getRememberMePreference())
+  const [email, setEmail] = useState(() => {
+    if (typeof window === 'undefined') return 'info@gowithus.in'
+    if (!getRememberMePreference()) return ''
+    return window.localStorage.getItem(REMEMBERED_EMAIL_KEY) || 'info@gowithus.in'
+  })
   const [password, setPassword] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  const handleEmailChange = (event) => {
+    const nextEmail = event.target.value
+    setEmail(nextEmail)
+    if (typeof window !== 'undefined' && rememberMe) {
+      window.localStorage.setItem(REMEMBERED_EMAIL_KEY, nextEmail.trim())
+    }
+  }
+
+  const handleRememberChange = (event) => {
+    const checked = event.target.checked
+    setRememberMe(checked)
+    setRememberMePreference(checked)
+    if (typeof window !== 'undefined') {
+      if (checked && email.trim()) {
+        window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim())
+      } else if (!checked) {
+        window.localStorage.removeItem(REMEMBERED_EMAIL_KEY)
+      }
+    }
+  }
+
   const handleSubmit = async (event) => {
     event.preventDefault()
+    setRememberMePreference(rememberMe)
+    if (typeof window !== 'undefined') {
+      if (rememberMe) {
+        window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim())
+      } else {
+        window.localStorage.removeItem(REMEMBERED_EMAIL_KEY)
+      }
+    }
     setIsSubmitting(true)
     try {
       await onSignIn(email, password)
@@ -47,7 +84,7 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                   autoComplete="username"
                   required
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={handleEmailChange}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
                 />
               </label>
@@ -61,6 +98,15 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                   onChange={(event) => setPassword(event.target.value)}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
                 />
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600 select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={handleRememberChange}
+                  className="h-4 w-4 rounded border-slate-300 text-[#00529B] focus:ring-sky-500"
+                />
+                <span>Remember me (save username)</span>
               </label>
               {error && (
                 <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">

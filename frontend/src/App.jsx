@@ -155,15 +155,71 @@ function getDailyAgendaIndex() {
   return localDayEpoch % DAILY_TRAVEL_AGENDAS.length
 }
 
-function PassportDashboard({ userId }) {
+const SESSION_TIMEOUT_KEY = 'gowithus_session_timeout_min'
+const SESSION_TIMEOUT_OPTIONS = [
+  { label: '15 min', value: 15 },
+  { label: '30 min', value: 30 },
+  { label: '1 hour', value: 60 },
+  { label: '2 hours', value: 120 },
+]
+
+function PassportDashboard({ userId, onSessionExpired }) {
   const [activeTab, setActiveTab] = useState('dashboard') // 'dashboard' | 'customers' | 'upload' | 'expiring' | 'birthdays' | 'travel' | 'plan' | 'visa'
   const [expiringFilter, setExpiringFilter] = useState('within6m')
   const [visaStatusFilter, setVisaStatusFilter] = useState('ALL')
   const [initialViewingTravel, setInitialViewingTravel] = useState(null)
   const [initialViewingVisa, setInitialViewingVisa] = useState(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [sessionTimeoutMin, setSessionTimeoutMin] = useState(() => {
+    const saved = Number(localStorage.getItem(SESSION_TIMEOUT_KEY))
+    return [15, 30, 60, 120].includes(saved) ? saved : 30
+  })
+  const [remainingSeconds, setRemainingSeconds] = useState(() => {
+    const saved = Number(localStorage.getItem(SESSION_TIMEOUT_KEY))
+    return ([15, 30, 60, 120].includes(saved) ? saved : 30) * 60
+  })
+  const lastActivityRef = useRef(Date.now())
   const [dailyAgendaIndex, setDailyAgendaIndex] = useState(() => getDailyAgendaIndex())
   const dailyAgenda = DAILY_TRAVEL_AGENDAS[dailyAgendaIndex]
+
+  useEffect(() => {
+    lastActivityRef.current = Date.now()
+    const markActive = () => {
+      lastActivityRef.current = Date.now()
+    }
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll']
+    for (const ev of events) {
+      window.addEventListener(ev, markActive, { passive: true })
+    }
+
+    const interval = setInterval(() => {
+      const timeoutMs = sessionTimeoutMin * 60 * 1000
+      const elapsed = Date.now() - lastActivityRef.current
+      const leftSec = Math.max(0, Math.ceil((timeoutMs - elapsed) / 1000))
+      setRemainingSeconds(leftSec)
+      if (elapsed >= timeoutMs) {
+        clearInterval(interval)
+        if (onSessionExpired) {
+          onSessionExpired()
+        } else if (supabase) {
+          supabase.auth.signOut()
+        }
+      }
+    }, 1000)
+
+    return () => {
+      clearInterval(interval)
+      for (const ev of events) {
+        window.removeEventListener(ev, markActive)
+      }
+    }
+  }, [sessionTimeoutMin, onSessionExpired])
+
+  const formatCountdown = (totalSec) => {
+    const mins = Math.floor(totalSec / 60)
+    const secs = totalSec % 60
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+  }
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -1054,7 +1110,34 @@ function PassportDashboard({ userId }) {
             </div>
           </div>
 
-          <div className="flex items-center">
+          <div className="flex items-center gap-2">
+            <div
+              className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600 sm:flex"
+              title="Session auto-logout period"
+            >
+              <span className="font-semibold text-slate-500">Session:</span>
+              <select
+                value={sessionTimeoutMin}
+                onChange={(e) => {
+                  const val = Number(e.target.value)
+                  setSessionTimeoutMin(val)
+                  localStorage.setItem(SESSION_TIMEOUT_KEY, String(val))
+                  lastActivityRef.current = Date.now()
+                }}
+                aria-label="Session expiry period"
+                className="bg-transparent font-bold text-[#00529B] outline-none cursor-pointer"
+              >
+                {SESSION_TIMEOUT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <span className="font-mono text-[10px] text-slate-400">
+                ({formatCountdown(remainingSeconds)})
+              </span>
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -1088,6 +1171,20 @@ function PassportDashboard({ userId }) {
                       : 'bg-slate-400'
                 }`}
               />
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                const { error } = await supabase.auth.signOut()
+                if (error) showToast(error.message, 'error')
+              }}
+              title="Logout"
+              aria-label="Logout"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-bold text-red-700 shadow-2xs transition hover:bg-red-100"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Logout</span>
             </button>
           </div>
         </div>
@@ -1499,19 +1596,6 @@ function PassportDashboard({ userId }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
                 >
                   <span>← Back to Customer Data</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const { error } = await supabase.auth.signOut()
-                    if (error) showToast(error.message, 'error')
-                  }}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="ml-2 flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 shadow-2xs transition hover:bg-slate-50"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span className="hidden sm:inline">Sign out</span>
                 </button>
               </div>
       {/* Upload Section (auto-compacts after fetch so details stay on top) */}
@@ -2016,5 +2100,11 @@ export default function App() {
     return <LoginScreen onSignIn={handleSignIn} error={authError} />
   }
 
-  return <PassportDashboard key={session.user.id} userId={session.user.id} />
+  const handleSessionExpired = useCallback(async () => {
+    if (!supabase) return
+    await supabase.auth.signOut()
+    setAuthError('Session expired due to inactivity. Please sign in again.')
+  }, [])
+
+  return <PassportDashboard key={session.user.id} userId={session.user.id} onSessionExpired={handleSessionExpired} />
 }
