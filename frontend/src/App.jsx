@@ -2084,6 +2084,12 @@ export default function App() {
     if (error) setAuthError(error.message)
   }
 
+  const handleSessionExpired = useCallback(async () => {
+    if (!supabase) return
+    await supabase.auth.signOut()
+    setAuthError('Session expired due to inactivity. Please sign in again.')
+  }, [])
+
   if (!isSupabaseConfigured) {
     return <LoginScreen configurationError />
   }
@@ -2099,12 +2105,6 @@ export default function App() {
   if (!session) {
     return <LoginScreen onSignIn={handleSignIn} error={authError} />
   }
-
-  const handleSessionExpired = useCallback(async () => {
-    if (!supabase) return
-    await supabase.auth.signOut()
-    setAuthError('Session expired due to inactivity. Please sign in again.')
-  }, [])
 
   return <PassportDashboard key={session.user.id} userId={session.user.id} onSessionExpired={handleSessionExpired} />
 }
