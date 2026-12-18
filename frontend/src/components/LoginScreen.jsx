@@ -54,14 +54,14 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#F3F8FD] px-4 py-10">
-      <section className="w-full max-w-md rounded-2xl border border-sky-100 bg-white p-7 shadow-lg sm:p-9">
+    <main className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-10">
+      <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-lg sm:p-9">
         <div className="mb-7 flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-sky-50 text-[#00529B]">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-800">
             {configurationError ? <ShieldCheck className="h-6 w-6" /> : <LockKeyhole className="h-6 w-6" />}
           </div>
           <div>
-            <h1 className="text-xl font-extrabold text-[#00529B]">Go With Us Holidays</h1>
+            <h1 className="text-xl font-extrabold text-slate-900">Go With Us Holidays</h1>
             <p className="text-sm text-slate-500">Passport &amp; travel dashboard</p>
           </div>
         </div>
@@ -111,7 +111,7 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#00529B] px-4 py-2.5 font-semibold text-white transition hover:bg-[#003f78] disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
                 {isSubmitting ? 'Signing in…' : 'Sign in'}

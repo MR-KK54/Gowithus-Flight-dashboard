@@ -254,39 +254,39 @@ export default function DashboardSection({
   return (
     <div className="space-y-3.5">
       {/* Go With Us 3D Travel Banner */}
-      <section className="travel-3d-hero relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#004282] via-[#0066B3] to-[#00AEEF] p-4 text-white sm:p-5">
-        <div className="pointer-events-none absolute -right-6 -top-6 h-36 w-36 rounded-full bg-white/10 blur-xl" />
+      <section className="travel-3d-hero relative overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-slate-50 to-slate-200 p-4 text-slate-900 sm:p-5">
+        <div className="pointer-events-none absolute -right-6 -top-6 h-36 w-36 rounded-full bg-slate-300/30 blur-xl" />
         <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <Plane className="icon-live-plane h-4 w-4 text-[#FACC15]" />
-              <span className="text-[11px] font-bold uppercase tracking-widest text-[#FACC15]">
+              <Plane className="icon-live-plane h-4 w-4 text-slate-700" />
+              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-600">
                 Travel With Us • Explore With Us
               </span>
             </div>
-            <h2 className="mt-1.5 text-base font-extrabold tracking-tight drop-shadow-xs sm:text-lg">
+            <h2 className="mt-1.5 text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
               Go With Us Holidays — Travel Operations Desk
             </h2>
-            <p className="mt-0.5 text-[11px] text-sky-100 sm:text-xs">
+            <p className="mt-0.5 text-[11px] text-slate-600 sm:text-xs">
               Air Tickets • Passport &amp; Visa • Hotel • Holidays • Cruises • Forex • Travel Insurance
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-            <div className="w-28 shrink-0 sm:w-36 drop-shadow-[0_0_12px_rgba(255,255,255,0.65)]">
+            <div className="w-28 shrink-0 sm:w-36">
               <GoWithUs3DLogo />
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => onNavigate?.('upload')}
-              className="travel-3d-btn-gold rounded-xl bg-gradient-to-b from-[#FDE047] to-[#FACC15] px-3.5 py-2 text-xs font-extrabold text-[#003A70]"
+              className="travel-3d-btn-gold rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-slate-800"
             >
               + New Customer
             </button>
             <button
               type="button"
               onClick={() => onViewReport?.()}
-              className="travel-3d-btn-glass rounded-xl border border-white/30 bg-white/15 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-xs hover:bg-white/25"
+              className="travel-3d-btn-glass rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
             >
               Flight Report
             </button>
@@ -297,23 +297,23 @@ export default function DashboardSection({
 
       {/* KPI Cards (compact 3D mini cards) */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="travel-3d-card rounded-xl border border-sky-100 bg-white p-3.5 sm:p-4">
+        <div className="travel-3d-card rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-semibold text-slate-500">
               Birthday Alerts ({analytics.currentMonthName})
             </span>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
               <Cake className="icon-live-cake h-3.5 w-3.5" />
             </div>
           </div>
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p className="text-xl font-extrabold text-[#004B8D] sm:text-2xl">
+            <p className="text-xl font-extrabold text-slate-900 sm:text-2xl">
               {analytics.birthdaysThisMonth.length}
             </p>
             <button
               type="button"
               onClick={() => onViewBirthdays?.()}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0066B3] hover:text-[#004B8D]"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-slate-900"
             >
               <span>View</span>
               <ArrowRight className="h-3 w-3" />
@@ -321,23 +321,23 @@ export default function DashboardSection({
           </div>
         </div>
 
-        <div className="travel-3d-card rounded-xl border border-sky-100 bg-white p-3.5 sm:p-4">
+        <div className="travel-3d-card rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-semibold text-slate-500">
               Expiring Within 6 Months
             </span>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
               <CalendarClock className="icon-live-clock h-3.5 w-3.5" />
             </div>
           </div>
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p className="text-xl font-extrabold text-[#004B8D] sm:text-2xl">
+            <p className="text-xl font-extrabold text-slate-900 sm:text-2xl">
               {analytics.expiringWithinSixMonths.length}
             </p>
             <button
               type="button"
               onClick={() => onViewExpiring?.('within6m')}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0066B3] hover:text-[#004B8D]"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-slate-900"
             >
               <span>View</span>
               <ArrowRight className="h-3 w-3" />
@@ -348,8 +348,8 @@ export default function DashboardSection({
         <div
           className={`travel-3d-card col-span-2 rounded-xl border p-3.5 sm:col-span-1 sm:p-4 ${
             analytics.boardingPassAlerts.length > 0
-              ? 'border-amber-300 bg-gradient-to-br from-amber-50 to-white'
-              : 'border-sky-100 bg-white'
+              ? 'border-slate-300 bg-gradient-to-br from-slate-100 to-white'
+              : 'border-slate-200 bg-white'
           }`}
         >
           <div className="flex items-center justify-between gap-2">

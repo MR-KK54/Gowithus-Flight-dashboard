@@ -1027,14 +1027,14 @@ function PassportDashboard({ userId }) {
       )}
 
       {/* Top App Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#00AEEF]/25 bg-white shadow-2xs">
-        <div className="h-1 w-full bg-gradient-to-r from-[#00529B] via-[#00AEEF] to-[#FACC15]" />
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white shadow-2xs">
+        <div className="h-1 w-full bg-gradient-to-r from-slate-800 via-slate-400 to-slate-200" />
         <div className="flex items-center justify-between gap-3 px-3 py-2 sm:px-5">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-[#00529B] hover:bg-sky-100 lg:hidden"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-800 hover:bg-slate-200 lg:hidden"
               aria-label="Toggle navigation menu"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -1045,7 +1045,7 @@ function PassportDashboard({ userId }) {
               className="h-10 w-auto shrink-0 object-contain sm:h-11"
             />
             <div className="hidden border-l border-slate-200 pl-3 sm:block">
-              <h1 className="text-sm font-extrabold tracking-tight text-[#00529B] sm:text-base">
+              <h1 className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">
                 Go With Us Holidays
               </h1>
             </div>
@@ -1088,13 +1088,13 @@ function PassportDashboard({ userId }) {
             </button>
 
             <div className="flex flex-col items-end gap-1">
-              <div className="flex items-center gap-1.5 rounded-lg border border-sky-100 bg-sky-50/80 px-2 py-0.5">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5">
                 <img
                   src="/gowithus-logo.png"
                   alt="GoWithUs Profile"
                   className="h-4 w-4 rounded-full object-contain"
                 />
-                <span className="text-[11px] font-bold text-[#00529B]">GoWithUs</span>
+                <span className="text-[11px] font-bold text-slate-800">GoWithUs</span>
               </div>
               <button
                 type="button"
@@ -1123,14 +1123,14 @@ function PassportDashboard({ userId }) {
           />
         )}
 
-        {/* Left Side Panel Menu (GoWithUs Royal Blue) */}
+        {/* Left Side Panel Menu (White & Grey) */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col justify-between bg-gradient-to-b from-[#004B8D] via-[#0059A8] to-[#003A70] pt-4 text-white shadow-lg transition-transform lg:static lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col justify-between border-r border-slate-200 bg-slate-100 pt-4 text-slate-700 shadow-xs transition-transform lg:static lg:translate-x-0 ${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
           <div className="px-3">
-            <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-widest text-sky-200/80">
+            <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">
               Travel Desk
             </p>
             <nav className="space-y-1.5">
@@ -1142,8 +1142,8 @@ function PassportDashboard({ userId }) {
                 }}
                 className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                   activeTab === 'dashboard'
-                    ? 'bg-white text-[#00529B] shadow-[0_0_16px_rgba(255,255,255,0.45)]'
-                    : 'text-sky-100 hover:bg-white/10 hover:text-white'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -1160,8 +1160,8 @@ function PassportDashboard({ userId }) {
                 }}
                 className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                   activeTab === 'customers' || activeTab === 'upload'
-                    ? 'bg-white text-[#00529B] shadow-[0_0_16px_rgba(255,255,255,0.45)]'
-                    : 'text-sky-100 hover:bg-white/10 hover:text-white'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -1171,8 +1171,8 @@ function PassportDashboard({ userId }) {
                 <span
                   className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                     activeTab === 'customers' || activeTab === 'upload'
-                      ? 'bg-[#00529B]/10 text-[#00529B]'
-                      : 'bg-white/15 text-white'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-200 text-slate-700'
                   }`}
                 >
                   {confirmedRecords.length}
@@ -1188,8 +1188,8 @@ function PassportDashboard({ userId }) {
                 }}
                 className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                   activeTab === 'plan'
-                    ? 'bg-white text-[#00529B] shadow-[0_0_16px_rgba(255,255,255,0.45)]'
-                    : 'text-sky-100 hover:bg-white/10 hover:text-white'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -1199,8 +1199,8 @@ function PassportDashboard({ userId }) {
                 <span
                   className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                     activeTab === 'plan'
-                      ? 'bg-[#00529B]/10 text-[#00529B]'
-                      : 'bg-white/15 text-white'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-200 text-slate-700'
                   }`}
                 >
                   {travelEvents.length}
@@ -1217,8 +1217,8 @@ function PassportDashboard({ userId }) {
                 }}
                 className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                   activeTab === 'visa'
-                    ? 'bg-white text-[#00529B] shadow-[0_0_16px_rgba(255,255,255,0.45)]'
-                    : 'text-sky-100 hover:bg-white/10 hover:text-white'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -1228,8 +1228,8 @@ function PassportDashboard({ userId }) {
                 <span
                   className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                     activeTab === 'visa'
-                      ? 'bg-[#00529B]/10 text-[#00529B]'
-                      : 'bg-white/15 text-white'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-200 text-slate-700'
                   }`}
                 >
                   {visaRecords.length}
@@ -1875,18 +1875,18 @@ function PassportDashboard({ userId }) {
           )}
 
           {/* Travel Desk Daily Motivation & Agenda Footer */}
-          <footer className="mt-6 overflow-hidden rounded-xl border border-sky-200/70 bg-white shadow-2xs">
-            <div className="bg-gradient-to-r from-[#00529B] via-[#0077CC] to-[#00AEEF] px-4 py-2.5 text-[11px] text-white">
+          <footer className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+            <div className="bg-gradient-to-r from-slate-800 via-slate-700 to-slate-600 px-4 py-2.5 text-[11px] text-white">
               <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-                <span className="shrink-0 font-bold tracking-wide text-[#FACC15]">
+                <span className="shrink-0 font-bold tracking-wide text-slate-100">
                   GO WITH US TRAVEL DESK
                 </span>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                     <Compass className="h-3 w-3" />
                     {dailyAgenda.category}
                   </span>
-                  <span className="text-sky-50">
+                  <span className="text-slate-200">
                     “{dailyAgenda.quote}”
                   </span>
                 </div>
