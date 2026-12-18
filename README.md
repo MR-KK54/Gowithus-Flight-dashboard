@@ -18,7 +18,7 @@ The app has no sign-up UI. Its private routes verify the Supabase access token a
 The root `render.yaml` and `Dockerfile` describe one web service that builds the frontend and serves it from FastAPI. The public webpage is not a public data service: Supabase sign-in, API token verification, and the RLS migration still restrict data access to authenticated team accounts.
 
 1. Review and apply the database migration and disable public sign-ups before connecting the service.
-2. In Render, create a Blueprint from this repository and provide `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` when prompted. These values are injected at runtime; the URL and publishable key are public client configuration, not service credentials.
+2. In Render, create a Blueprint from this repository and provide `SUPABASE_PUBLISHABLE_KEY` when prompted. The Supabase project URL is already set in `render.yaml`. The URL and publishable key are public client configuration, not service credentials.
 3. Optionally add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` for email notifications; `ALERT_EMAIL` for fallback alerts; and either `SERPAPI_API_KEY` or `AVIATIONSTACK_API_KEY` for live flight checks. Keep credentials in Render's environment settings, never in the repository.
 4. Wait for the Render health check at `/api/health` to pass. Use the `onrender.com` service URL only after the service is deployed and verified.
 
