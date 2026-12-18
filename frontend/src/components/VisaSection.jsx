@@ -19,23 +19,35 @@ import SearchableSelect from './SearchableSelect'
 
 const VISA_TYPES = ['Tourist', 'Business', 'Work', 'Student', 'Transit', 'Visit', 'Other']
 const B2C_STAGES = [
-  'Document received',
-  'In review',
-  'In applied',
-  'In progress',
+  'Document Received',
+  'In Review',
+  'Submitted',
+  'Processing in Embassy',
   'Approved',
-  'Document ready to collect',
+  'Ready for Collection',
 ]
 const VISA_STATUSES = [...B2C_STAGES, 'Rejected']
 
+const LEGACY_STAGE_MAP = {
+  'Document received': 'Document Received',
+  'In review': 'In Review',
+  'In applied': 'Submitted',
+  'In progress': 'Processing in Embassy',
+  'Document ready to collect': 'Ready for Collection',
+}
+
+export function normalizeVisaStage(stage) {
+  return LEGACY_STAGE_MAP[stage] || stage || 'Document Received'
+}
+
 const STAGE_PRESET_COMMENTS = {
-  'Document received': 'We have received your documents and started checking your visa requirements.',
-  'In review': 'Your visa documents are currently under review by our team.',
-  'In applied': 'Your visa application has been submitted / applied at the embassy or visa center.',
-  'In progress': 'Your visa application is in progress and being processed by the embassy.',
+  'Document Received': 'We have received your documents and started checking your visa requirements.',
+  'In Review': 'Your visa documents are currently under review by our office verification team.',
+  Submitted: 'Your visa application has been submitted to the embassy or visa center.',
+  'Processing in Embassy': 'Your visa application is currently processing in the embassy.',
   Approved: 'Great news! Your visa has been approved.',
-  'Document ready to collect': 'Your passport and visa documents are ready for collection at Gowithus.',
-  Rejected: 'Your visa application was not approved at this time. Please contact Gowithus for next steps.',
+  'Ready for Collection': 'Your passport and visa documents are ready for collection at our office.',
+  Rejected: 'Your visa application was not approved at this time. Please contact our office for next steps.',
 }
 
 export default function VisaSection({
@@ -44,10 +56,11 @@ export default function VisaSection({
   countries = [],
   initialStatusFilter = 'ALL',
   initialViewingVisa = null,
+  initialOpenAdd = false,
   onSaveVisa,
   onDeleteVisa,
 }) {
-  const [showAddForm, setShowAddForm] = useState(false)
+  const [showAddForm, setShowAddForm] = useState(Boolean(initialOpenAdd))
   const [editingVisaId, setEditingVisaId] = useState(null)
   const [viewingVisa, setViewingVisa] = useState(initialViewingVisa)
   const [originalStatus, setOriginalStatus] = useState('')
@@ -63,8 +76,8 @@ export default function VisaSection({
   const [visaNumber, setVisaNumber] = useState('')
   const [issueDate, setIssueDate] = useState('')
   const [expiryDate, setExpiryDate] = useState('')
-  const [status, setStatus] = useState('Document received')
-  const [notes, setNotes] = useState(STAGE_PRESET_COMMENTS['Document received'])
+  const [status, setStatus] = useState('Document Received')
+  const [notes, setNotes] = useState(STAGE_PRESET_COMMENTS['Document Received'])
   const [isVerified, setIsVerified] = useState(false)
   const [copiedUpdate, setCopiedUpdate] = useState(false)
 
@@ -114,8 +127,8 @@ export default function VisaSection({
     setVisaNumber('')
     setIssueDate('')
     setExpiryDate('')
-    setStatus('Document received')
-    setNotes(STAGE_PRESET_COMMENTS['Document received'])
+    setStatus('Document Received')
+    setNotes(STAGE_PRESET_COMMENTS['Document Received'])
     setIsVerified(false)
   }
 
@@ -131,7 +144,8 @@ export default function VisaSection({
     setVisaNumber(v.visa_number || '')
     setIssueDate(v.issue_date || '')
     setExpiryDate(v.expiry_date || '')
-    setStatus(v.status || 'Document received')
+    const normStatus = normalizeVisaStage(v.status)
+    setStatus(normStatus)
     setNotes(v.notes || '')
     setIsVerified(false)
     setShowAddForm(true)
@@ -180,12 +194,13 @@ export default function VisaSection({
     setShowAddForm(false)
   }
 
-  const statusBadgeClass = (s) => {
-    if (s === 'Approved' || s === 'Document ready to collect') {
+  const statusBadgeClass = (raw) => {
+    const s = normalizeVisaStage(raw)
+    if (s === 'Approved' || s === 'Ready for Collection') {
       return 'bg-emerald-100 text-emerald-800'
     }
     if (s === 'Rejected') return 'bg-red-100 text-red-700'
-    if (s === 'In review' || s === 'In applied' || s === 'In progress') {
+    if (s === 'In Review' || s === 'Submitted' || s === 'Processing in Embassy') {
       return 'bg-amber-100 text-amber-800'
     }
     return 'bg-blue-100 text-blue-800'
@@ -193,7 +208,8 @@ export default function VisaSection({
 
   if (viewingVisa) {
     const liveVisa = (visas || []).find((item) => item.id === viewingVisa.id) || viewingVisa
-    const stageIdx = B2C_STAGES.indexOf(liveVisa.status)
+    const normLiveStatus = normalizeVisaStage(liveVisa.status)
+    const stageIdx = B2C_STAGES.indexOf(normLiveStatus)
     const nextStage =
       stageIdx >= 0 && stageIdx < B2C_STAGES.length - 1 ? B2C_STAGES[stageIdx + 1] : null
     const historyList =
@@ -265,17 +281,19 @@ export default function VisaSection({
               <Edit3 className="h-3.5 w-3.5" />
               <span>Edit</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteVisa(liveVisa.id)
-                setViewingVisa(null)
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Delete</span>
-            </button>
+            {onDeleteVisa && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteVisa(liveVisa.id)
+                  setViewingVisa(null)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -315,8 +333,8 @@ export default function VisaSection({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               {B2C_STAGES.map((stage, idx) => {
                 const isCompleted =
-                  stageIdx > idx || (stageIdx === idx && stage === 'Document ready to collect')
-                const isCurrent = stageIdx === idx && stage !== 'Document ready to collect'
+                  stageIdx > idx || (stageIdx === idx && normLiveStatus === 'Ready for Collection')
+                const isCurrent = stageIdx === idx && normLiveStatus !== 'Ready for Collection'
                 return (
                   <div
                     key={stage}
@@ -489,56 +507,25 @@ export default function VisaSection({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Customer Name *
+                  Select Client
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={customerName}
-                  onChange={(e) => {
-                    setCustomerName(e.target.value)
-                    setIsVerified(false)
-                  }}
-                  placeholder="Full name"
+                <select
+                  value={selectedCustomerId}
+                  onChange={(e) => handleCustomerPick(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Customer Email
-                </label>
-                <input
-                  type="email"
-                  value={customerEmail}
-                  onChange={(e) => {
-                    setCustomerEmail(e.target.value)
-                    setIsVerified(false)
-                  }}
-                  placeholder="customer@example.com"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Passport Number
-                </label>
-                <input
-                  type="text"
-                  value={passportNumber}
-                  onChange={(e) => {
-                    setPassportNumber(e.target.value.toUpperCase())
-                    setIsVerified(false)
-                  }}
-                  placeholder="e.g. AM292215"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
-                />
+                >
+                  <option value="">— Select Client —</option>
+                  {(records || []).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {[r.first_name, r.last_name].filter(Boolean).join(' ')} ({r.passport_number || 'No PP'})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="sm:col-span-3">
                 <SearchableSelect
-                  label="Visa Country *"
+                  label="Country *"
                   value={country}
                   onChange={(val) => {
                     setCountry(val)
@@ -571,44 +558,6 @@ export default function VisaSection({
 
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Visa Number
-                </label>
-                <input
-                  type="text"
-                  value={visaNumber}
-                  onChange={(e) => {
-                    setVisaNumber(e.target.value.toUpperCase())
-                    setIsVerified(false)
-                  }}
-                  placeholder="Optional"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <DateField
-                  label="Issue Date"
-                  value={issueDate}
-                  onChange={(v) => {
-                    setIssueDate(v)
-                    setIsVerified(false)
-                  }}
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <DateField
-                  label="Expiry Date"
-                  value={expiryDate}
-                  onChange={(v) => {
-                    setExpiryDate(v)
-                    setIsVerified(false)
-                  }}
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Status
                 </label>
                 <select
@@ -629,7 +578,40 @@ export default function VisaSection({
                 </select>
               </div>
 
-              <div className="sm:col-span-5">
+              <div className="sm:col-span-4">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Customer Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customerName}
+                  onChange={(e) => {
+                    setCustomerName(e.target.value)
+                    setIsVerified(false)
+                  }}
+                  placeholder="Full name"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Customer Email
+                </label>
+                <input
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => {
+                    setCustomerEmail(e.target.value)
+                    setIsVerified(false)
+                  }}
+                  placeholder="customer@example.com"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Stage Comment / Email Message
                 </label>
@@ -643,24 +625,6 @@ export default function VisaSection({
                   placeholder="Embassy, remarks..."
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
                 />
-              </div>
-
-              <div className="sm:col-span-4">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Client Ref (From Passport)
-                </label>
-                <select
-                  value={selectedCustomerId}
-                  onChange={(e) => handleCustomerPick(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                >
-                  <option value="">— Select Client Ref from Passport —</option>
-                  {(records || []).map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {[r.first_name, r.last_name].filter(Boolean).join(' ')} ({r.passport_number || 'No PP'})
-                    </option>
-                  ))}
-                </select>
               </div>
             </div>
 
@@ -815,14 +779,16 @@ export default function VisaSection({
                         >
                           <Edit3 className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteVisa(v.id)}
-                          className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
-                          title="Delete visa record"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {onDeleteVisa && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteVisa(v.id)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+                            title="Delete visa record"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -70,7 +70,7 @@ async def require_authenticated_user(
         raise HTTPException(status_code=503, detail="Authentication service is not configured.")
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, verify=ssl.create_default_context()) as client:
             response = await client.get(
                 f"{supabase_url}/auth/v1/user",
                 headers={

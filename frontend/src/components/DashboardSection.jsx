@@ -10,10 +10,10 @@ import {
   FileText,
   Loader2,
   MapPin,
-  RefreshCw,
   Ticket,
 } from 'lucide-react'
 import { apiFetch } from '../lib/supabase'
+import { normalizeVisaStage } from './VisaSection'
 
 function parseDepartureTimestamp(dateStr, timeStr) {
   const d = parseDdmmyyyy(dateStr)
@@ -51,29 +51,35 @@ function parseDdmmyyyy(val) {
 }
 
 const VISA_STATUS_LIST = [
-  'Document received',
-  'In review',
-  'In applied',
-  'In progress',
+  'Document Received',
+  'In Review',
+  'Submitted',
+  'Processing in Embassy',
   'Approved',
-  'Document ready to collect',
+  'Ready for Collection',
   'Rejected',
 ]
 
 export default function DashboardSection({
   records,
   travelEvents = [],
+  tourEvents = [],
   visaRecords = [],
+  boardingStages = {},
+  companyProfile = { companyName: 'Go With Us Holidays', logoUrl: '/gowithus-logo.png' },
   onNavigate,
   onViewExpiring,
   onViewBirthdays,
   onViewBoardingPass,
   onViewReport,
   onViewTravelCalendar,
+  onViewTourCalendar,
   onViewVisa,
 }) {
+  const [subTab, setSubTab] = useState('dashboard')
   const [isCheckingFlights, setIsCheckingFlights] = useState(false)
   const [liveFlightMap, setLiveFlightMap] = useState({})
+  const [lastCheckedAt, setLastCheckedAt] = useState(null)
 
   const handleCheckLiveFlights = useCallback(async (trips) => {
     const withFlights = (trips || []).filter((t) => t.flight_number || t.travel_date)
@@ -104,6 +110,7 @@ export default function DashboardSection({
           nextMap[r.id] = r
         }
         setLiveFlightMap(nextMap)
+        setLastCheckedAt(new Date())
       }
     } catch {
       // Ignore network errors
@@ -145,12 +152,45 @@ export default function DashboardSection({
 
     const recentRecords = [...list].slice(-5).reverse()
 
-    const presentAndFutureTrips = (travelEvents || []).filter((ev) => {
+    const sevenDaysOut = new Date(now)
+    sevenDaysOut.setDate(sevenDaysOut.getDate() + 7)
+    sevenDaysOut.setHours(23, 59, 59, 999)
+
+    const presentAndFutureTrips = []
+    for (const ev of travelEvents || []) {
       const dt = parseDdmmyyyy(ev.travel_date)
-      return dt && dt >= now
-    })
+      const retDt = ev.return_date ? parseDdmmyyyy(ev.return_date) : null
+      if (dt && dt >= now && dt <= sevenDaysOut) {
+        presentAndFutureTrips.push(ev)
+      } else if (retDt && retDt >= now && retDt <= sevenDaysOut) {
+        presentAndFutureTrips.push({
+          ...ev,
+          id: `${ev.id}-return`,
+          travel_date: ev.return_date,
+          flight_number: ev.return_flight_number || ev.flight_number,
+          travel_from: ev.return_from || ev.travel_to,
+          travel_to: ev.return_to || ev.travel_from,
+          departure_time: ev.return_departure_time || '',
+          arrival_time: ev.return_arrival_time || '',
+          return_date: '',
+        })
+      }
+    }
 
     const upcomingTrips = [...presentAndFutureTrips]
+      .sort((a, b) => {
+        const da = parseDdmmyyyy(a.travel_date)?.getTime() || 0
+        const db = parseDdmmyyyy(b.travel_date)?.getTime() || 0
+        return da - db
+      })
+      .slice(0, 5)
+
+    const upcomingTours = (tourEvents || [])
+      .filter((ev) => {
+        const dt = parseDdmmyyyy(ev.travel_date)
+        const retDt = ev.return_date ? parseDdmmyyyy(ev.return_date) : null
+        return (dt && dt >= now) || (retDt && retDt >= now)
+      })
       .sort((a, b) => {
         const da = parseDdmmyyyy(a.travel_date)?.getTime() || 0
         const db = parseDdmmyyyy(b.travel_date)?.getTime() || 0
@@ -223,9 +263,44 @@ export default function DashboardSection({
     const visaCounts = {}
     for (const s of VISA_STATUS_LIST) visaCounts[s] = 0
     for (const v of visaRecords || []) {
-      const st = v.status || 'Document received'
+      const st = normalizeVisaStage(v.status)
       visaCounts[st] = (visaCounts[st] || 0) + 1
     }
+
+    const monthlySeries = []
+    for (let i = 0; i < 6; i += 1) {
+      const mDate = new Date(now.getFullYear(), now.getMonth() + i, 1)
+      const mIdx = mDate.getMonth()
+      const yr = mDate.getFullYear()
+      const label = mDate.toLocaleString('en-US', { month: 'short' }) + ' ' + String(yr).slice(-2)
+      let flights = 0
+      for (const ev of travelEvents || []) {
+        const dt = parseDdmmyyyy(ev.travel_date)
+        if (dt && dt.getMonth() === mIdx && dt.getFullYear() === yr) flights += 1
+      }
+      let expiries = 0
+      for (const r of list) {
+        const exp = parseDdmmyyyy(r.expiry_date)
+        if (exp && exp.getMonth() === mIdx && exp.getFullYear() === yr) expiries += 1
+      }
+      monthlySeries.push({ label, flights, expiries })
+    }
+
+    const VISA_COLORS = {
+      'Document Received': '#3B82F6',
+      'In Review': '#F59E0B',
+      Submitted: '#8B5CF6',
+      'Processing in Embassy': '#06B6D4',
+      Approved: '#10B981',
+      'Ready for Collection': '#22C55E',
+      Rejected: '#EF4444',
+    }
+    const visaTotal = (visaRecords || []).length
+    const visaSegments = VISA_STATUS_LIST.map((st) => ({
+      status: st,
+      count: visaCounts[st] || 0,
+      color: VISA_COLORS[st] || '#64748B',
+    }))
 
     return {
       currentMonthName,
@@ -233,12 +308,16 @@ export default function DashboardSection({
       expiringWithinSixMonths,
       recentRecords,
       upcomingTrips,
+      upcomingTours,
       upcomingTripsCount: presentAndFutureTrips.length,
       dueForTimingCheck,
       boardingPassAlerts,
       visaCounts,
+      visaTotal,
+      visaSegments,
+      monthlySeries,
     }
-  }, [records, travelEvents, visaRecords])
+  }, [records, travelEvents, tourEvents, visaRecords])
 
   useEffect(() => {
     if (analytics.upcomingTrips.length === 0) return undefined
@@ -249,378 +328,637 @@ export default function DashboardSection({
     return () => clearInterval(timer)
   }, [analytics.upcomingTrips, handleCheckLiveFlights])
 
+  const maxSeriesVal = Math.max(
+    1,
+    ...analytics.monthlySeries.map((m) => Math.max(m.flights, m.expiries))
+  )
+
+  const donutRadius = 54
+  const donutCirc = 2 * Math.PI * donutRadius
+  let donutOffset = 0
+  const activeVisaSegs = analytics.visaSegments.filter((s) => s.count > 0)
+
   return (
-    <div className="space-y-3.5">
-      {/* KPI Cards (compact 3D mini cards) */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="travel-3d-card rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs font-semibold text-slate-500">
-              Birthday Alerts ({analytics.currentMonthName})
-            </span>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
-              <Cake className="icon-live-cake h-3.5 w-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p className="text-xl font-extrabold text-slate-900 sm:text-2xl">
-              {analytics.birthdaysThisMonth.length}
-            </p>
+    <div className="space-y-4">
+      {/* Zoho-style Top Sub-Tab Strip */}
+      <div className="-mx-3 -mt-4 flex items-center justify-between border-b border-slate-200 bg-white px-4 pt-1 sm:-mx-5 sm:px-6">
+        <div className="flex items-center gap-6">
+          {[
+            { id: 'dashboard', label: 'Dashboard' },
+            { id: 'flights', label: 'Upcoming Flights' },
+            { id: 'passports', label: 'Alerts & Passports' },
+          ].map((tab) => (
             <button
+              key={tab.id}
               type="button"
-              onClick={() => onViewBirthdays?.()}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-slate-900"
-            >
-              <span>View</span>
-              <ArrowRight className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-
-        <div className="travel-3d-card rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs font-semibold text-slate-500">
-              Expiring Within 6 Months
-            </span>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
-              <CalendarClock className="icon-live-clock h-3.5 w-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p className="text-xl font-extrabold text-slate-900 sm:text-2xl">
-              {analytics.expiringWithinSixMonths.length}
-            </p>
-            <button
-              type="button"
-              onClick={() => onViewExpiring?.('within6m')}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-slate-900"
-            >
-              <span>View</span>
-              <ArrowRight className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          className={`travel-3d-card col-span-2 rounded-xl border p-3.5 sm:col-span-1 sm:p-4 ${
-            analytics.boardingPassAlerts.length > 0
-              ? 'border-slate-300 bg-gradient-to-br from-slate-100 to-white'
-              : 'border-slate-200 bg-white'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs font-semibold text-slate-500">
-              Boarding Pass Alerts (48h)
-            </span>
-            <div
-              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                analytics.boardingPassAlerts.length > 0
-                  ? 'bg-amber-100 text-amber-700'
-                  : 'bg-blue-50 text-blue-600'
+              onClick={() => setSubTab(tab.id)}
+              className={`border-b-2 pb-2.5 pt-2 text-xs font-semibold transition sm:text-[13px] ${
+                subTab === tab.id
+                  ? 'border-[#2474E5] text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
-              <Ticket className="icon-live-ticket h-3.5 w-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p className="text-xl font-extrabold text-[#004B8D] sm:text-2xl">
-              {analytics.boardingPassAlerts.length}
-            </p>
-            <button
-              type="button"
-              onClick={() => onViewBoardingPass?.()}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0066B3] hover:text-[#004B8D]"
-            >
-              <span>View</span>
-              <ArrowRight className="h-3 w-3" />
+              {tab.label}
             </button>
-          </div>
+          ))}
         </div>
-      </section>
+        <span className="hidden text-[11px] font-medium text-slate-400 sm:inline">
+          Operations Overview
+        </span>
+      </div>
 
-      {/* Visa Status Summary */}
-      <section className="travel-3d-card rounded-xl border border-sky-100 bg-white p-3.5 sm:p-4">
-        <div className="mb-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <FileBadge2 className="h-4 w-4 text-indigo-600" />
-            <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
-              Visa Status ({(visaRecords || []).length})
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => onViewVisa?.('ALL')}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 sm:text-xs"
-          >
-            <span>View All</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-          {VISA_STATUS_LIST.map((st) => {
-            const count = analytics.visaCounts[st] || 0
-            const tone =
-              st === 'Approved' || st === 'Document ready to collect'
-                ? 'border-emerald-200 bg-emerald-50/50 text-emerald-800 hover:bg-emerald-50'
-                : st === 'Rejected'
-                  ? 'border-red-200 bg-red-50/50 text-red-700 hover:bg-red-50'
-                  : st === 'In review' || st === 'In applied' || st === 'In progress'
-                    ? 'border-amber-200 bg-amber-50/50 text-amber-800 hover:bg-amber-50'
-                    : 'border-blue-200 bg-blue-50/50 text-blue-800 hover:bg-blue-50'
-            return (
+      {/* Top Row: Boarding Pass Alerts & Passport/Birthday Watchlist */}
+      {(subTab === 'dashboard' || subTab === 'passports') && (
+        <div className={`grid grid-cols-1 gap-4 ${subTab === 'dashboard' ? 'lg:grid-cols-2' : ''}`}>
+          <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Ticket className="h-4 w-4 text-amber-600" />
+                <h3 className="text-sm font-bold text-slate-800">
+                  Boarding Pass Alerts ({analytics.boardingPassAlerts.length})
+                </h3>
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  48h Window
+                </span>
+              </div>
               <button
-                key={st}
                 type="button"
-                onClick={() => onViewVisa?.(st)}
-                className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition ${tone}`}
+                onClick={() => onViewBoardingPass?.()}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
               >
-                <span className="text-base font-bold leading-none sm:text-lg">{count}</span>
-                <span className="mt-1 text-[10px] font-semibold leading-tight sm:text-[11px]">{st}</span>
+                <span>View All</span>
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* Travel Calendar */}
-      <section className="travel-3d-card rounded-xl border border-sky-100 bg-white p-3.5 sm:p-4">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-blue-600" />
-            <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
-              Travel Calendar ({analytics.upcomingTripsCount})
-            </h3>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {analytics.upcomingTrips.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleCheckLiveFlights(analytics.upcomingTrips)}
-                  disabled={isCheckingFlights}
-                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
-                >
-                  {isCheckingFlights ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                  <span>{isCheckingFlights ? 'Checking...' : 'Check Live Timing'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onViewReport?.()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
-                >
-                  <FileText className="h-3 w-3" />
-                  <span>Report</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => onViewTravelCalendar?.()}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 sm:text-xs"
-            >
-              <span>View All</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Upcoming / Changed Flight Timing Alert */}
-        {(analytics.dueForTimingCheck.length > 0 ||
-          Object.values(liveFlightMap).some((r) => r.changed)) && (
-          <div className="mb-2.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-            <div>
-              {Object.values(liveFlightMap).some((r) => r.changed) ? (
-                <span>
-                  <strong>Flight Timing / Date Change Alert:</strong> One or more flights differ from the saved schedule. Check details below.
-                </span>
-              ) : (
-                <span>
-                  <strong>Timing Check Reminder:</strong> {analytics.dueForTimingCheck.length} flight(s) departing within 48 hours — click <strong>Check Live Timing</strong> or <strong>Google</strong> to verify.
-                </span>
-              )}
             </div>
-          </div>
-        )}
 
-        {analytics.upcomingTrips.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 py-4 text-center">
-            <p className="text-xs text-slate-500">
-              No travel dates scheduled yet.
-            </p>
-            <button
-              type="button"
-              onClick={() => onViewTravelCalendar?.()}
-              className="mt-2 inline-flex items-center gap-1 rounded-lg bg-[#1d6ce0] px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700"
-            >
-              <span>Open Travel Calendar</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {analytics.upcomingTrips.map((ev) => {
-              const live = liveFlightMap[ev.id]
-              const googleUrl =
-                live?.google_url ||
-                `https://www.google.com/search?q=${encodeURIComponent(
-                  `${ev.flight_number || ev.destination || ev.travel_to || ''} ${ev.travel_date || ''} flight status`.trim()
-                )}`
-              return (
-                <div key={ev.id} className="py-2 text-xs">
-                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-slate-900">
-                          {ev.passenger_name}
+            {analytics.boardingPassAlerts.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">
+                No departures within the next 48 hours.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {analytics.boardingPassAlerts.map((item) => {
+                  const hrs = Math.floor(item.hoursLeft)
+                  const mins = Math.max(0, Math.round((item.hoursLeft - hrs) * 60))
+                  const stage =
+                    boardingStages[item.key] ||
+                    item.ev?.boarding_pass_status ||
+                    'Web Check-in Open'
+                  const isIssued =
+                    stage === 'Completed & Sent to WhatsApp / Email' ||
+                    stage === 'Boarding Pass Issued' ||
+                    stage === 'Completed' ||
+                    stage === 'Ready'
+                  return (
+                    <div
+                      key={item.key}
+                      className={`flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs ${
+                        isIssued ? 'rounded-md bg-emerald-50/60 px-2' : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            isIssued
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          In {hrs}h {mins}m
                         </span>
-                        {ev.flight_number && (
-                          <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
-                            {ev.flight_number}
+                        <span className="font-semibold text-slate-900">
+                          {item.passenger_name || item.ev?.passenger_name || 'Passenger'}
+                        </span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                          {item.leg}
+                        </span>
+                        {item.flight_number && (
+                          <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2474E5]">
+                            {item.flight_number}
                           </span>
                         )}
-                        {(ev.travel_from || ev.travel_to || ev.destination) && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                        {item.route && (
+                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
                             <MapPin className="h-2.5 w-2.5" />
-                            {ev.travel_from && ev.travel_to
-                              ? `${ev.travel_from} → ${ev.travel_to}`
-                              : ev.destination || ev.travel_to || ev.travel_from}
+                            {item.route}
+                          </span>
+                        )}
+                        {item.pnr && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                            PNR: {item.pnr}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                        <span>
+                          {item.date}
+                          {item.time ? ` • ${item.time}` : ''}
+                        </span>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                            isIssued
+                              ? 'border border-emerald-300 bg-emerald-100 text-emerald-800'
+                              : stage === 'Pending'
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-sky-100 text-sky-800'
+                          }`}
+                        >
+                          {stage}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-sm font-bold text-slate-800">Passport &amp; Birthday Watchlist</h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('customers')}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
+              >
+                <span>View All</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onViewBirthdays?.()}
+                className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2 text-left transition hover:bg-slate-100"
+              >
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">
+                    Birthdays (This Month)
+                  </p>
+                  <p className="text-base font-extrabold text-indigo-600">
+                    {analytics.birthdaysThisMonth.length}
+                  </p>
+                </div>
+                <Cake className="h-4 w-4 text-indigo-500" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onViewExpiring?.('within6m')}
+                className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2 text-left transition hover:bg-slate-100"
+              >
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Expiring (6 Months)</p>
+                  <p className="text-base font-extrabold text-amber-600">
+                    {analytics.expiringWithinSixMonths.length}
+                  </p>
+                </div>
+                <CalendarClock className="h-4 w-4 text-amber-500" />
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Row 1: Zoho Cash-Flow-Style Operations Trend + Summary */}
+      {subTab === 'dashboard' && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <h3 className="text-sm font-bold text-slate-800">Travel &amp; Operations Overview</h3>
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              Next 6 Months
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="lg:col-span-8">
+              <div className="mb-2 flex items-center gap-4 text-[11px] text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-[#2474E5]" />
+                  Scheduled Flights
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
+                  Passport Expiries
+                </span>
+              </div>
+              <div className="flex h-36 items-end justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/50 px-4 pb-3 pt-5">
+                {analytics.monthlySeries.map((m) => (
+                  <div key={m.label} className="flex flex-1 flex-col items-center gap-1.5">
+                    <div className="flex h-22 w-full items-end justify-center gap-1">
+                      <div
+                        title={`${m.flights} flight(s)`}
+                        style={{ height: `${Math.max(8, (m.flights / maxSeriesVal) * 100)}%` }}
+                        className="w-3.5 rounded-t bg-[#2474E5] transition-all sm:w-4"
+                      />
+                      <div
+                        title={`${m.expiries} passport expiry(s)`}
+                        style={{ height: `${Math.max(8, (m.expiries / maxSeriesVal) * 100)}%` }}
+                        className="w-3.5 rounded-t bg-amber-400 transition-all sm:w-4"
+                      />
+                    </div>
+                    <span className="text-[10px] font-medium text-slate-500">{m.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between divide-y divide-slate-100 border-t border-slate-100 pt-2 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Total Customers</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate?.('customers')}
+                  className="text-base font-extrabold text-slate-900 hover:text-[#2474E5]"
+                >
+                  {(records || []).length}
+                </button>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Upcoming Flights</span>
+                <button
+                  type="button"
+                  onClick={() => onViewTravelCalendar?.()}
+                  className="text-base font-extrabold text-[#2474E5]"
+                >
+                  {analytics.upcomingTripsCount}
+                </button>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Active Visas</span>
+                <button
+                  type="button"
+                  onClick={() => onViewVisa?.('ALL')}
+                  className="text-base font-extrabold text-emerald-600"
+                >
+                  {analytics.visaTotal}
+                </button>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">48h Boarding Alerts</span>
+                <button
+                  type="button"
+                  onClick={() => onViewBoardingPass?.()}
+                  className={`text-base font-extrabold ${
+                    analytics.boardingPassAlerts.length > 0 ? 'text-amber-600' : 'text-slate-700'
+                  }`}
+                >
+                  {analytics.boardingPassAlerts.length}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Row 2: Single-Line 3-Column Grid (Travel Calendar + Tour Calendar + Visa Status) */}
+      {(subTab === 'dashboard' || subTab === 'flights') && (
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            subTab === 'dashboard' ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
+          }`}
+        >
+          <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-[#2474E5]" />
+                <h3 className="text-sm font-bold text-slate-800">
+                  Travel Calendar
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {analytics.upcomingTrips.length > 0 && (
+                  <>
+                    <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                      {isCheckingFlights ? (
+                        <>
+                          <Loader2 className="h-3 w-3 animate-spin text-[#2474E5]" />
+                          <span>Syncing...</span>
+                        </>
+                      ) : lastCheckedAt ? (
+                        <span>
+                          Updated:{' '}
+                          {lastCheckedAt.toLocaleDateString('en-GB', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                          })}{' '}
+                          {lastCheckedAt.toLocaleTimeString('en-US', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      ) : (
+                        <span>Auto-sync active</span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onViewReport?.()}
+                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <FileText className="h-3 w-3" />
+                      <span>Report</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onViewTravelCalendar?.()}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
+                >
+                  <span>View All</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {analytics.upcomingTrips.some((ev) => liveFlightMap[ev.id]?.changed) && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50/90 px-3 py-2 text-xs text-red-900">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                  <span>
+                    <strong>Flight Timing / Date Change Alert:</strong> One or more flights differ from the saved schedule.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {analytics.upcomingTrips.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="text-xs text-slate-400">
+                  No present or upcoming flights scheduled.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onViewTravelCalendar?.()}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#2474E5] hover:underline"
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  <span>Open Travel Calendar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {analytics.upcomingTrips.map((ev) => {
+                  const live = liveFlightMap[ev.id]
+                  return (
+                    <div
+                      key={ev.id}
+                      className="flex flex-col gap-1.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {ev.passenger_name || 'Passenger'}
+                          </span>
+                          {ev.flight_number && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                              {ev.flight_number}
+                            </span>
+                          )}
+                          {(ev.travel_from || ev.travel_to || ev.destination) && (
+                            <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
+                              <MapPin className="h-2.5 w-2.5" />
+                              {ev.travel_from && ev.travel_to
+                                ? `${ev.travel_from} → ${ev.travel_to}`
+                                : ev.destination || ev.travel_to || ev.travel_from}
+                            </span>
+                          )}
+                          {ev.pnr && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                              {ev.pnr}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                            Ticket: {ev.travel_date || '—'}
+                            {ev.departure_time ? ` • ${ev.departure_time}` : ''}
+                            {ev.arrival_time ? `–${ev.arrival_time}` : ''}
+                          </span>
+                          {live && live.changed ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 font-bold text-red-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
+                              <span>
+                                Changed
+                                {(live.live_date || live.live_departure_time) &&
+                                  ` • ${live.live_date || ev.travel_date}${
+                                    live.live_departure_time ? ` ${live.live_departure_time}` : ''
+                                  }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
+                              </span>
+                            </span>
+                          ) : live && live.configured && live.status !== 'not_found' && live.status !== 'error' ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                              <span>
+                                On Time
+                                {(live.live_date || live.live_departure_time) &&
+                                  ` • ${live.exact_date_match === false ? 'Live ref' : 'Live'}: ${
+                                    live.live_date || ev.travel_date
+                                  }${
+                                    live.live_departure_time ? ` ${live.live_departure_time}` : ''
+                                  }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
+                              </span>
+                            </span>
+                          ) : live ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                              <span>{live.configured ? live.message : 'Auto-sync key not set'}</span>
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {live && live.changed && live.message && (
+                          <p className="text-[11px] font-semibold text-red-700">
+                            {live.message}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-slate-500">
+                        <span>
+                          {ev.travel_date}
+                          {ev.return_date ? ` → ${ev.return_date}` : ''}
+                        </span>
+                        {ev.flight_number && (
+                          <a
+                            href={`https://www.google.com/search?q=${encodeURIComponent(
+                              `${ev.flight_number} ${ev.travel_date || ''} flight status`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <span>Google</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-[#2474E5]" />
+                <h3 className="text-sm font-bold text-slate-800">
+                  Tour Calendar
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onViewTourCalendar?.()}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
+                >
+                  <span>View All</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {analytics.upcomingTours.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="text-xs text-slate-400">
+                  No present or upcoming tours scheduled.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onViewTourCalendar?.()}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#2474E5] hover:underline"
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  <span>Open Tour Calendar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {analytics.upcomingTours.map((ev) => (
+                  <div
+                    key={`tour-${ev.id}`}
+                    className="flex flex-col gap-1.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-900">
+                          {ev.passenger_name || 'Customer / Group'}
+                        </span>
+                        {ev.destination && (
+                          <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
+                            <MapPin className="h-2.5 w-2.5" />
+                            {ev.destination}
                           </span>
                         )}
                         {ev.pnr && (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                            {ev.pnr}
-                          </span>
-                        )}
-                        {ev.issue_from && (
-                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-                            {ev.issue_from}
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                            Ref: {ev.pnr}
                           </span>
                         )}
                       </div>
-
-                      {/* Saved Ticket vs Live Comparison Signal */}
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
-                          Ticket: {ev.travel_date || '—'}
-                          {ev.departure_time ? ` • ${ev.departure_time}` : ''}
-                          {ev.arrival_time ? `–${ev.arrival_time}` : ''}
-                        </span>
-                        {live && live.changed ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 font-bold text-red-800">
-                            <span className="h-2 w-2 rounded-full bg-red-600" />
-                            <span>
-                              Date and time has been changed
-                              {(live.live_date || live.live_departure_time) &&
-                                ` • ${live.exact_date_match === false ? 'Live ref' : 'Live'}: ${
-                                  live.live_date || ev.travel_date
-                                }${
-                                  live.live_departure_time ? ` ${live.live_departure_time}` : ''
-                                }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
-                            </span>
-                          </span>
-                        ) : live && live.configured && live.status !== 'not_found' && live.status !== 'error' ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
-                            <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                            <span>
-                              Correct
-                              {(live.live_date || live.live_departure_time) &&
-                                ` • ${live.exact_date_match === false ? 'Live ref' : 'Live'}: ${
-                                  live.live_date || ev.travel_date
-                                }${
-                                  live.live_departure_time ? ` ${live.live_departure_time}` : ''
-                                }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
-                            </span>
-                          </span>
-                        ) : live ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                            <span>{live.configured ? live.message : 'Auto-sync key not set'}</span>
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {live && live.changed && (
-                        <p className="text-[11px] font-semibold text-red-700">
-                          {live.message}
-                        </p>
+                      {ev.notes && (
+                        <p className="text-[11px] text-slate-500">{ev.notes}</p>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-medium text-slate-600">
+
+                    <div className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-slate-500">
+                      <span>
                         {ev.travel_date}
-                        {ev.departure_time ? ` • ${ev.departure_time}` : ''}
                         {ev.return_date ? ` → ${ev.return_date}` : ''}
                       </span>
-                      <a
-                        href={googleUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
-                        title="Check live flight status on Google"
-                      >
-                        <span>Google</span>
-                        <ExternalLink className="h-2.5 w-2.5" />
-                      </a>
                     </div>
                   </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {subTab === 'dashboard' && (
+            <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <FileBadge2 className="h-4 w-4 text-emerald-600" />
+                  <h3 className="text-sm font-bold text-slate-800">Visa Status</h3>
                 </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Recent Customer Passports */}
-      <section className="travel-3d-card rounded-xl border border-sky-100 bg-white p-3.5 sm:p-4">
-        <div className="mb-2.5 flex items-center justify-between">
-          <h3 className="text-xs font-bold text-slate-900 sm:text-sm">Recent Customer Passports</h3>
-          <button
-            type="button"
-            onClick={() => onNavigate('customers')}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 sm:text-xs"
-          >
-            <span>View All</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {analytics.recentRecords.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-400">
-            No stored passports yet. Upload and verify a passport to see it here.
-          </p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {analytics.recentRecords.map((r) => {
-              const fullName = [r.title, r.first_name, r.last_name].filter(Boolean).join(' ')
-              return (
-                <div
-                  key={r.id}
-                  className="flex flex-col gap-0.5 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                <button
+                  type="button"
+                  onClick={() => onViewVisa?.('ALL')}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
                 >
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      {fullName || 'Unnamed Passenger'}
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Passport: {r.passport_number || '—'} • {r.nationality || '—'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 text-[11px] font-medium text-slate-500">
-                    <span>DOB: {r.date_of_birth || '—'}</span>
-                    <span>Exp: {r.expiry_date || '—'}</span>
+                  <span>View All</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center gap-4 sm:flex-row">
+                <div className="relative flex h-36 w-36 shrink-0 items-center justify-center">
+                  <svg viewBox="0 0 140 140" className="gwu-svg h-36 w-36 -rotate-90">
+                    <circle
+                      cx="70"
+                      cy="70"
+                      r={donutRadius}
+                      fill="none"
+                      stroke="#E2E8F0"
+                      strokeWidth="16"
+                    />
+                    {analytics.visaTotal > 0 &&
+                      activeVisaSegs.map((seg) => {
+                        const dash = (seg.count / analytics.visaTotal) * donutCirc
+                        const strokeDashoffset = -donutOffset
+                        donutOffset += dash
+                        return (
+                          <circle
+                            key={seg.status}
+                            cx="70"
+                            cy="70"
+                            r={donutRadius}
+                            fill="none"
+                            stroke={seg.color}
+                            strokeWidth="16"
+                            strokeDasharray={`${dash} ${donutCirc - dash}`}
+                            strokeDashoffset={strokeDashoffset}
+                          />
+                        )
+                      })}
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <span className="text-[10px] font-medium text-slate-400">All Visas</span>
+                    <span className="text-lg font-extrabold text-slate-900">
+                      {analytics.visaTotal}
+                    </span>
                   </div>
                 </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
+
+                <div className="w-full flex-1 space-y-1.5">
+                  {analytics.visaSegments.map((seg) => (
+                    <button
+                      key={seg.status}
+                      type="button"
+                      onClick={() => onViewVisa?.(seg.status)}
+                      className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs transition hover:bg-slate-50"
+                    >
+                      <span className="inline-flex items-center gap-2 text-slate-700">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-xs"
+                          style={{ backgroundColor: seg.color }}
+                        />
+                        <span className="truncate">{seg.status}</span>
+                      </span>
+                      <span className="font-bold text-slate-900">{seg.count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
     </div>
   )
 }

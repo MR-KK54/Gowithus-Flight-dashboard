@@ -45,11 +45,7 @@ export default function DateField({
           onChange={(e) => onChange(e.target.value)}
           placeholder="DD/MM/YYYY"
           maxLength={10}
-          className={`w-full rounded-lg border py-2 pl-3 pr-9 text-sm text-slate-900 placeholder-slate-400 transition focus:outline-none focus:ring-2 ${
-            !verified && needsReview
-              ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-              : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-          }`}
+          className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-9 text-sm text-slate-900 placeholder-slate-400 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
         />
         <button
           type="button"

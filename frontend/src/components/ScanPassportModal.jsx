@@ -7,7 +7,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Contact2,
+  FileText,
   Loader2,
+  Move,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -97,6 +99,7 @@ export default function ScanPassportModal({
   onRescan,
 }) {
   const [zoom, setZoom] = useState(1)
+  const [moveTool, setMoveTool] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const viewportRef = useRef(null)
   const panStartRef = useRef(null)
@@ -105,6 +108,7 @@ export default function ScanPassportModal({
 
   useEffect(() => {
     setZoom(1)
+    setMoveTool(false)
   }, [activeItem?.id, activeItem?.pageIndex])
 
   useLayoutEffect(() => {
@@ -130,7 +134,7 @@ export default function ScanPassportModal({
 
       const step = e.deltaY < 0 ? 0.25 : -0.25
       setZoom((prev) => {
-        const next = Math.max(0.5, Math.min(3, Number((prev + step).toFixed(2))))
+        const next = Math.max(0.5, Math.min(2.25, Number((prev + step).toFixed(2))))
         if (next !== prev) {
           zoomAnchorRef.current = { relX, relY, offsetX, offsetY }
         }
@@ -166,11 +170,20 @@ export default function ScanPassportModal({
   const isAllVerified = allFieldKeys.every((k) => Boolean(verifiedFields[k]))
 
   const handleZoomOut = () => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
-  const handleZoomIn = () => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))
-  const handleZoomReset = () => setZoom(1)
+  const handleZoomIn = () => setZoom((z) => Math.min(2.25, Number((z + 0.25).toFixed(2))))
+  const handleZoomReset = () => {
+    setZoom(1)
+    setMoveTool(false)
+    if (viewportRef.current) {
+      viewportRef.current.scrollLeft = 0
+      viewportRef.current.scrollTop = 0
+    }
+  }
+
+  const canMove = zoom > 1 || moveTool
 
   const handlePanStart = (e) => {
-    if (zoom <= 1 || !viewportRef.current) return
+    if (!canMove || !viewportRef.current) return
     e.preventDefault()
     setIsPanning(true)
     panStartRef.current = {
@@ -245,8 +258,8 @@ export default function ScanPassportModal({
       {/* Main Split Content */}
       <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
         {/* Left Section: Soft ice-blue card with zoomable passport preview */}
-        <div className="flex flex-col lg:col-span-5">
-          <div className="relative flex min-h-[380px] flex-1 flex-col items-center justify-between rounded-2xl bg-[#f4f8fc] p-4">
+        <div className="flex flex-col self-start lg:col-span-5">
+          <div className="relative flex flex-col items-center justify-between rounded-2xl bg-[#f4f8fc] p-4">
             {previewUrl ? (
               <div
                 ref={viewportRef}
@@ -254,11 +267,11 @@ export default function ScanPassportModal({
                 onMouseMove={handlePanMove}
                 onMouseUp={handlePanEnd}
                 onMouseLeave={handlePanEnd}
-                title="Scroll mouse wheel to zoom at cursor"
-                className={`flex max-h-[420px] w-full flex-1 select-none overflow-auto rounded-xl bg-slate-100/60 p-2 ${
-                  zoom <= 1 ? 'items-center justify-center' : ''
+                title={canMove ? 'Drag to move image • Scroll to zoom' : 'Scroll mouse wheel to zoom at cursor'}
+                className={`flex h-[560px] w-full select-none rounded-xl bg-slate-100/60 p-2 ${
+                  zoom <= 1 ? 'items-center justify-center overflow-hidden' : 'overflow-auto'
                 } ${
-                  zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
+                  canMove ? (isPanning ? 'cursor-grabbing' : 'cursor-move') : 'cursor-zoom-in'
                 }`}
               >
                 <img
@@ -267,14 +280,14 @@ export default function ScanPassportModal({
                   draggable={false}
                   style={{
                     width: zoom > 1 ? `${zoom * 100}%` : 'auto',
-                    maxWidth: zoom > 1 ? 'none' : '100%',
-                    maxHeight: zoom <= 1 ? `${Math.round(340 * zoom)}px` : 'none',
+                    maxWidth: zoom > 1 ? 'none' : `${Math.round(zoom * 100)}%`,
+                    maxHeight: zoom > 1 ? 'none' : `${Math.round(zoom * 100)}%`,
                   }}
                   className="m-auto rounded-xl object-contain shadow-md"
                 />
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
+              <div className="flex h-[560px] w-full items-center justify-center text-xs text-slate-400">
                 No preview available
               </div>
             )}
@@ -317,12 +330,26 @@ export default function ScanPassportModal({
               <button
                 type="button"
                 onClick={handleZoomIn}
-                disabled={isProcessing || zoom >= 3}
+                disabled={isProcessing || zoom >= 2.25}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-40"
                 title="Zoom In"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
                 <span>Zoom In</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveTool((m) => !m)}
+                disabled={isProcessing}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium shadow-2xs transition disabled:opacity-40 ${
+                  canMove
+                    ? 'border-blue-300 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+                title="Move / Pan Image"
+              >
+                <Move className="h-3.5 w-3.5" />
+                <span>Move</span>
               </button>
               <button
                 type="button"
@@ -347,35 +374,33 @@ export default function ScanPassportModal({
               >
                 <RefreshCw className="h-3.5 w-3.5" />
               </button>
+              {pageCount > 1 && (
+                <div className="ml-1 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-xs shadow-2xs">
+                  <button
+                    type="button"
+                    disabled={isProcessing || pageIndex <= 0}
+                    onClick={() => onSelectPage(pageIndex - 1)}
+                    className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                    title="Previous page"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="px-1 text-[11px] font-semibold text-slate-700">
+                    Page {pageIndex + 1}/{pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isProcessing || pageIndex >= pageCount - 1}
+                    onClick={() => onSelectPage(pageIndex + 1)}
+                    className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                    title="Next page"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
-
-          {/* Multi-page PDF / TIFF Page Switcher */}
-          {pageCount > 1 && (
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs">
-              <span className="font-medium text-slate-600">
-                Page {pageIndex + 1} of {pageCount}
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={isProcessing || pageIndex <= 0}
-                  onClick={() => onSelectPage(pageIndex - 1)}
-                  className="rounded border border-slate-200 p-1 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={isProcessing || pageIndex >= pageCount - 1}
-                  onClick={() => onSelectPage(pageIndex + 1)}
-                  className="rounded border border-slate-200 p-1 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Warnings */}
           {warnings.length > 0 && !isProcessing && (
@@ -429,11 +454,7 @@ export default function ScanPassportModal({
               <select
                 value={fields.title}
                 onChange={(e) => updateField('title', e.target.value)}
-                className={`w-full rounded-lg border px-2.5 py-2 text-sm text-slate-900 transition focus:outline-none focus:ring-2 ${
-                  !verifiedFields.title && fieldStatus.title?.needs_review
-                    ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-                    : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-                }`}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
               >
                 <option value="">Select</option>
                 {TITLE_OPTIONS.map((t) => (
@@ -461,11 +482,7 @@ export default function ScanPassportModal({
                 value={fields.first_name}
                 onChange={(e) => updateField('first_name', e.target.value)}
                 placeholder="Given name"
-                className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:outline-none focus:ring-2 ${
-                  !verifiedFields.first_name && fieldStatus.first_name?.needs_review
-                    ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-                    : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-                }`}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
             </div>
 
@@ -486,11 +503,7 @@ export default function ScanPassportModal({
                 value={fields.last_name}
                 onChange={(e) => updateField('last_name', e.target.value)}
                 placeholder="Surname"
-                className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:outline-none focus:ring-2 ${
-                  !verifiedFields.last_name && fieldStatus.last_name?.needs_review
-                    ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-                    : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-                }`}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
             </div>
 
@@ -541,11 +554,7 @@ export default function ScanPassportModal({
                   updateField('passport_number', e.target.value.toUpperCase())
                 }
                 placeholder="e.g. Z6671489"
-                className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:outline-none focus:ring-2 ${
-                  !verifiedFields.passport_number && fieldStatus.passport_number?.needs_review
-                    ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-                    : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-                }`}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
             </div>
 
@@ -639,20 +648,37 @@ export default function ScanPassportModal({
 
             <div className="sm:col-span-12">
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Passport Size Photo <span className="font-normal text-slate-400">(Optional)</span>
+                Person Photo <span className="font-normal text-slate-400">(Optional)</span>
               </label>
               <input
                 ref={photoInputRef}
                 type="file"
-                accept="image/*"
+                accept="*/*"
                 onChange={async (e) => {
                   const file = e.target.files?.[0]
                   if (!file) return
                   try {
-                    const dataUrl = await resizePassportPhoto(file)
-                    updateField('passport_photo', dataUrl)
+                    if (file.type && file.type.startsWith('image/')) {
+                      try {
+                        const dataUrl = await resizePassportPhoto(file)
+                        updateField('passport_photo', dataUrl)
+                        return
+                      } catch {
+                        // Fall through to FileReader for non-canvas image formats (e.g. HEIC/TIFF)
+                      }
+                    }
+                    const dataUrl = await new Promise((resolve, reject) => {
+                      const reader = new FileReader()
+                      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+                      reader.onerror = () => reject(new Error('Failed to read file'))
+                      reader.readAsDataURL(file)
+                    })
+                    if (dataUrl) {
+                      updateField('passport_photo', dataUrl)
+                      updateField('photo_name', file.name || 'person-document')
+                    }
                   } catch {
-                    // Ignore invalid image
+                    // Ignore unreadable file
                   } finally {
                     e.target.value = ''
                   }
@@ -661,11 +687,21 @@ export default function ScanPassportModal({
               />
               <div className="flex items-center gap-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5">
                 {fields.passport_photo ? (
-                  <img
-                    src={fields.passport_photo}
-                    alt="Passport size photo"
-                    className="h-10 w-8 shrink-0 rounded border border-slate-200 object-cover"
-                  />
+                  fields.passport_photo.startsWith('data:image/') ||
+                  /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(fields.passport_photo) ? (
+                    <img
+                      src={fields.passport_photo}
+                      alt="Person photo"
+                      className="h-10 w-8 shrink-0 rounded border border-slate-200 object-cover"
+                    />
+                  ) : (
+                    <div
+                      title={fields.photo_name || 'Uploaded document'}
+                      className="flex h-10 w-8 shrink-0 items-center justify-center rounded border border-blue-200 bg-blue-50 text-[#2474E5]"
+                    >
+                      <FileText className="h-4 w-4" />
+                    </div>
+                  )
                 ) : (
                   <div className="flex h-10 w-8 shrink-0 items-center justify-center rounded border border-dashed border-slate-300 bg-slate-50 text-slate-400">
                     <Camera className="h-4 w-4" />
@@ -711,11 +747,7 @@ export default function ScanPassportModal({
                 value={fields.address || ''}
                 onChange={(e) => updateField('address', e.target.value)}
                 placeholder="Enter residential address (optional)"
-                className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:outline-none focus:ring-2 ${
-                  !verifiedFields.address && fieldStatus.address?.needs_review
-                    ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-                    : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-                }`}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
             </div>
             </div>

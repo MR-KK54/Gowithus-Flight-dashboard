@@ -55,11 +55,7 @@ export default function SearchableSelect({
           setOpen((prev) => !prev)
           setQuery('')
         }}
-        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition focus:outline-none focus:ring-2 ${
-          !verified && needsReview
-            ? 'border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-200'
-            : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100'
-        }`}
+        className="flex w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
       >
         <span className={value ? 'truncate text-slate-900' : 'truncate text-slate-400'}>
           {value || placeholder}

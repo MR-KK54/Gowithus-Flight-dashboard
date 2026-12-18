@@ -6,29 +6,31 @@ import {
   X,
 } from 'lucide-react'
 
+import { normalizeVisaStage } from './VisaSection'
+
 const VISA_STAGE_LIST = [
-  'Document received',
-  'In review',
-  'In applied',
-  'In progress',
+  'Document Received',
+  'In Review',
+  'Submitted',
+  'Processing in Embassy',
   'Approved',
-  'Document ready to collect',
+  'Ready for Collection',
   'Rejected',
 ]
 
 export default function VisaStageDetailsSection({
   visas = [],
-  initialStage = 'Document received',
+  initialStage = 'Document Received',
   onBack,
   onOpenVisaRecord,
 }) {
-  const [selectedStage, setSelectedStage] = useState(initialStage)
+  const [selectedStage, setSelectedStage] = useState(normalizeVisaStage(initialStage))
   const [searchQuery, setSearchQuery] = useState('')
 
   const items = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return (visas || []).filter((v) => {
-      if (v.status !== selectedStage) return false
+      if (normalizeVisaStage(v.status) !== selectedStage) return false
       if (!q) return true
       const hay = [
         v.customer_name,
@@ -46,12 +48,13 @@ export default function VisaStageDetailsSection({
     })
   }, [visas, selectedStage, searchQuery])
 
-  const badgeTone = (s) => {
-    if (s === 'Approved' || s === 'Document ready to collect') {
+  const badgeTone = (raw) => {
+    const s = normalizeVisaStage(raw)
+    if (s === 'Approved' || s === 'Ready for Collection') {
       return 'bg-emerald-100 text-emerald-800'
     }
     if (s === 'Rejected') return 'bg-red-100 text-red-700'
-    if (s === 'In review' || s === 'In applied' || s === 'In progress') {
+    if (s === 'In Review' || s === 'Submitted' || s === 'Processing in Embassy') {
       return 'bg-amber-100 text-amber-800'
     }
     return 'bg-blue-100 text-blue-800'

@@ -103,11 +103,8 @@ export default function BirthdayDetailsSection({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Birthday Alerts — {MONTH_NAMES[selectedMonth]} ({items.length})
+                Birthday Alerts — {MONTH_NAMES[selectedMonth]}
               </h2>
-              <p className="text-xs text-slate-500">
-                Passengers with Date of Birth in {MONTH_NAMES[selectedMonth]} • Sorted by day
-              </p>
             </div>
           </div>
 

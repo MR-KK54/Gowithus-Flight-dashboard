@@ -137,6 +137,34 @@ export default function TravelCalendarSection({
     return cells
   }, [viewYear, viewMonth])
 
+  const upcomingEvents = useMemo(() => {
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
+    const list = []
+    for (const ev of events || []) {
+      const dep = parseDdmmyyyy(ev.travel_date)
+      const ret = ev.return_date ? parseDdmmyyyy(ev.return_date) : null
+      if (!dep && !ret) {
+        list.push(ev)
+      } else if (dep && dep >= todayStart) {
+        list.push(ret && ret < todayStart ? { ...ev, return_date: '' } : ev)
+      } else if (ret && ret >= todayStart) {
+        list.push({
+          ...ev,
+          id: `${ev.id}-return`,
+          travel_date: ev.return_date,
+          flight_number: ev.return_flight_number || ev.flight_number,
+          travel_from: ev.return_from || ev.travel_to,
+          travel_to: ev.return_to || ev.travel_from,
+          departure_time: ev.return_departure_time || '',
+          arrival_time: ev.return_arrival_time || '',
+          return_date: '',
+        })
+      }
+    }
+    return list
+  }, [events])
+
   const eventsByDay = useMemo(() => {
     const map = new Map()
     const pushDay = (dt, ev, kind) => {
@@ -145,14 +173,14 @@ export default function TravelCalendarSection({
       if (!map.has(day)) map.set(day, [])
       map.get(day).push({ ev, kind })
     }
-    for (const ev of events || []) {
+    for (const ev of upcomingEvents) {
       pushDay(parseDdmmyyyy(ev.travel_date), ev, 'depart')
       if (ev.return_date) {
         pushDay(parseDdmmyyyy(ev.return_date), ev, 'return')
       }
     }
     return map
-  }, [events, viewYear, viewMonth])
+  }, [upcomingEvents, viewYear, viewMonth])
 
   const selectedDateLabel = selectedDay
     ? `${String(selectedDay).padStart(2, '0')}/${String(viewMonth + 1).padStart(2, '0')}/${viewYear}`
@@ -160,7 +188,7 @@ export default function TravelCalendarSection({
 
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    const list = (events || []).filter((ev) => {
+    const list = upcomingEvents.filter((ev) => {
       if (selectedDateLabel) {
         const matchesDate =
           ev.travel_date === selectedDateLabel || ev.return_date === selectedDateLabel
@@ -189,7 +217,7 @@ export default function TravelCalendarSection({
       const db = parseDdmmyyyy(b.travel_date)?.getTime() || 0
       return da - db
     })
-  }, [events, searchQuery, selectedDateLabel])
+  }, [upcomingEvents, searchQuery, selectedDateLabel])
 
   const handleCustomerPick = (id) => {
     setSelectedCustomerId(id)
@@ -360,17 +388,19 @@ export default function TravelCalendarSection({
             <span>Back to {schedulesOnly ? 'Travel Plan' : 'Travel Calendar'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteEvent(viewingEvent.id)
-              setViewingEvent(null)
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Delete Schedule</span>
-          </button>
+          {onDeleteEvent && (
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteEvent(viewingEvent.id)
+                setViewingEvent(null)
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete Schedule</span>
+            </button>
+          )}
         </div>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -1166,7 +1196,7 @@ export default function TravelCalendarSection({
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-slate-900">
-              All Travel Schedules ({filteredEvents.length})
+              Today Schedules
             </h3>
             {selectedDateLabel && (
               <button
@@ -1238,11 +1268,10 @@ export default function TravelCalendarSection({
             <table className="w-full border-collapse text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-3.5 py-2.5">Passenger</th>
-                  <th className="px-3.5 py-2.5">Flight &amp; PNR</th>
-                  <th className="px-3.5 py-2.5">Route</th>
-                  <th className="px-3.5 py-2.5">Travel Date &amp; Time</th>
-                  <th className="px-3.5 py-2.5">Return Leg</th>
+                  <th className="px-3.5 py-2.5">Passenger Name</th>
+                  <th className="px-3.5 py-2.5">Travel Date</th>
+                  <th className="px-3.5 py-2.5">PNR</th>
+                  <th className="px-3.5 py-2.5">Sector with Timings</th>
                   <th className="px-3.5 py-2.5">Issue From</th>
                   <th className="px-3.5 py-2.5">Notes / Ref</th>
                   <th className="px-3.5 py-2.5 text-right">Action</th>
@@ -1254,10 +1283,6 @@ export default function TravelCalendarSection({
                     ev.travel_from && ev.travel_to
                       ? `${ev.travel_from} → ${ev.travel_to}`
                       : ev.destination || ev.travel_to || ev.travel_from || '—'
-                  const returnRoute =
-                    ev.return_from && ev.return_to
-                      ? `${ev.return_from} → ${ev.return_to}`
-                      : ''
                   return (
                     <tr key={ev.id} className="hover:bg-slate-50/70">
                         <td className="px-3.5 py-2.5 font-bold text-slate-900">
@@ -1269,7 +1294,15 @@ export default function TravelCalendarSection({
                           )}
                         </td>
                         <td className="px-3.5 py-2.5">
-                          <div className="flex items-center gap-1.5 font-mono font-semibold text-blue-800">
+                          <div className="font-semibold text-slate-900">
+                            {ev.travel_date || '—'}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <div className="font-mono font-semibold text-slate-900">
+                            {ev.pnr || '—'}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] font-semibold text-blue-800">
                             <span>{ev.flight_number || '—'}</span>
                             {ev.flight_number && (
                               <a
@@ -1287,11 +1320,6 @@ export default function TravelCalendarSection({
                               </a>
                             )}
                           </div>
-                          {ev.pnr && (
-                            <div className="font-mono text-[11px] text-slate-500">
-                              PNR: {ev.pnr}
-                            </div>
-                          )}
                           {liveFlightResults[ev.id] && (
                             <div
                               className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -1307,38 +1335,13 @@ export default function TravelCalendarSection({
                             </div>
                           )}
                         </td>
-                        <td className="px-3.5 py-2.5 font-medium text-slate-800">
-                          {outboundRoute}
-                        </td>
                         <td className="px-3.5 py-2.5">
-                          <div className="font-semibold text-slate-900">
-                            {ev.travel_date || '—'}
-                          </div>
+                          <div className="font-medium text-slate-800">{outboundRoute}</div>
                           {(ev.departure_time || ev.arrival_time) && (
                             <div className="text-[11px] text-slate-500">
                               {ev.departure_time || '—'}
                               {ev.arrival_time ? ` – ${ev.arrival_time}` : ''}
                             </div>
-                          )}
-                        </td>
-                        <td className="px-3.5 py-2.5">
-                          {ev.return_date || ev.return_flight_number ? (
-                            <div>
-                              <div className="font-semibold text-emerald-800">
-                                {ev.return_date || '—'}
-                                {ev.return_flight_number ? ` (${ev.return_flight_number})` : ''}
-                              </div>
-                              {(returnRoute || ev.return_departure_time) && (
-                                <div className="text-[11px] text-slate-500">
-                                  {returnRoute}
-                                  {ev.return_departure_time
-                                    ? ` • ${ev.return_departure_time}${ev.return_arrival_time ? `–${ev.return_arrival_time}` : ''}`
-                                    : ''}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">—</span>
                           )}
                         </td>
                         <td className="px-3.5 py-2.5">
@@ -1368,14 +1371,16 @@ export default function TravelCalendarSection({
                             >
                               View Details
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteEvent(ev.id)}
-                              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
-                              title="Delete travel event"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {onDeleteEvent && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteEvent(ev.id)}
+                                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+                                title="Delete travel event"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

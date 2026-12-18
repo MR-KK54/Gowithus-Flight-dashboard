@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Bell,
+  Building2,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Compass,
   Database,
   ExternalLink,
   FileBadge2,
   FileCheck2,
+  FileText,
   FileUp,
   Layers,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
+  Pencil,
+  Plus,
+  Search,
   UploadCloud,
+  User,
   X,
   XCircle,
 } from 'lucide-react'
@@ -27,7 +34,9 @@ import ExpiringDetailsSection from './components/ExpiringDetailsSection'
 import ExportSection, { formatMainDetailsAsText } from './components/ExportSection'
 import FlightReportSection from './components/FlightReportSection'
 import LoginScreen from './components/LoginScreen'
+import NewCustomerSection from './components/NewCustomerSection'
 import ScanPassportModal, { EMPTY_FIELDS } from './components/ScanPassportModal'
+import TourCalendarSection from './components/TourCalendarSection'
 import TravelCalendarSection from './components/TravelCalendarSection'
 import VisaSection from './components/VisaSection'
 import VisaStageDetailsSection from './components/VisaStageDetailsSection'
@@ -35,6 +44,7 @@ import {
   apiFetch,
   checkDatabaseHealth,
   clearAllPassportRecords,
+  createTeamUser,
   deletePassportRecord,
   deleteTravelEvent,
   deleteVisaRecord,
@@ -65,6 +75,120 @@ const SUPPORTED_BADGES = [
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function parseDobDate(dob) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((dob || '').trim())
+  if (!m) return null
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function getAgeYears(dob) {
+  const d = parseDobDate(dob)
+  if (!d) return null
+  const now = new Date()
+  let age = now.getFullYear() - d.getFullYear()
+  const mDiff = now.getMonth() - d.getMonth()
+  if (mDiff < 0 || (mDiff === 0 && now.getDate() < d.getDate())) age -= 1
+  return age
+}
+
+function isFemaleTitle(title) {
+  return ['MS', 'MRS', 'MISS'].includes((title || '').trim().toUpperCase())
+}
+
+function inferParentalRelation(memberFields, parentRec, allRecords = []) {
+  const mAge = getAgeYears(memberFields.date_of_birth)
+  const pAge = getAgeYears(parentRec?.date_of_birth)
+  const female = isFemaleTitle(memberFields.title)
+
+  const parentHasParent = Boolean(
+    parentRec?.familyHeadId &&
+      parentRec.familyHeadId !== parentRec.id &&
+      allRecords.some((r) => r.id === parentRec.familyHeadId)
+  )
+
+  if (mAge !== null && pAge !== null) {
+    const diff = pAge - mAge // positive => parent is older
+    if (diff >= 15) {
+      if (parentHasParent || diff >= 38) {
+        return female ? 'Daughter' : 'Son'
+      }
+      return female ? 'Daughter' : 'Son'
+    }
+    if (Math.abs(diff) < 15) {
+      return 'Spouse'
+    }
+    if (diff <= -15) {
+      return female ? 'Mother' : 'Father'
+    }
+  }
+  return female ? 'Daughter / Spouse' : 'Son'
+}
+
+function inferRootRole(rec, hasGrandchild = false) {
+  const female = isFemaleTitle(rec?.title)
+  if (hasGrandchild) return female ? 'Grandmother' : 'Grandfather'
+  return female ? 'Mother' : 'Father'
+}
+
+function autoMatchFamilyInRecords(fields, existingRecords = []) {
+  const mFirst = (fields.first_name || '').trim().toUpperCase()
+  const mLast = (fields.last_name || '').trim().toUpperCase()
+  if (!mLast && !mFirst) return null
+
+  const mAge = getAgeYears(fields.date_of_birth)
+
+  // 1. Prefer patronymic match: child/spouse's Surname === parent's Given Name
+  const patronymicMatches = existingRecords.filter((r) => {
+    const rFirst = (r.first_name || '').trim().toUpperCase()
+    return mLast && rFirst && mLast === rFirst
+  })
+
+  // 2. Otherwise match by shared Surname (last_name)
+  const surnameMatches = existingRecords.filter((r) => {
+    const rLast = (r.last_name || '').trim().toUpperCase()
+    return mLast && rLast && mLast === rLast
+  })
+
+  const candidates = patronymicMatches.length > 0 ? patronymicMatches : surnameMatches
+  if (candidates.length === 0) return null
+
+  // Pick best parent candidate (prefer older generation closest above member, else root)
+  let bestParent = candidates[0]
+  if (mAge !== null) {
+    const older = candidates
+      .map((c) => ({ rec: c, age: getAgeYears(c.date_of_birth) }))
+      .filter((x) => x.age !== null && x.age - mAge >= 15)
+      .sort((a, b) => a.age - b.age) // closest older parent (Father before Grandfather)
+    if (older.length > 0) {
+      bestParent = older[0].rec
+    } else {
+      const root = candidates.find(
+        (c) => !c.familyHeadId || c.familyHeadId === c.id
+      )
+      if (root) bestParent = root
+    }
+  } else {
+    const root = candidates.find((c) => !c.familyHeadId || c.familyHeadId === c.id)
+    if (root) bestParent = root
+  }
+
+  const pFirst = (bestParent.first_name || '').trim().toUpperCase()
+  const pLast = (bestParent.last_name || '').trim().toUpperCase()
+  const reason =
+    patronymicMatches.length > 0
+      ? `Auto-matched Surname (${mLast}) with ${pFirst} ${pLast}`
+      : `Auto-matched Surname (${mLast}) in family tree`
+
+  const relation = inferParentalRelation(fields, bestParent, existingRecords)
+  return {
+    matched: true,
+    parent: bestParent,
+    relation,
+    reason,
+  }
 }
 
 function checkFamilyMatch(fields, head) {
@@ -101,7 +225,27 @@ function checkFamilyMatch(fields, head) {
 const STORAGE_KEY = 'gowithus_stored_passports'
 const TRAVEL_STORAGE_KEY = 'gowithus_travel_events'
 const VISA_STORAGE_KEY = 'gowithus_visa_records'
+const COMPANY_PROFILE_KEY = 'gowithus_company_profile'
+const DEFAULT_COMPANY_PROFILE = {
+  companyName: 'Go With Us Holidays',
+  shortName: 'GoWithUs',
+  logoUrl: '/gowithus-logo.png',
+}
+
+const SUPER_ADMIN_EMAILS = ['info@gowithus.in']
+
+const SEARCH_SCOPES = [
+  { id: 'customers', label: 'Customers', tab: 'customers' },
+  { id: 'new_customer', label: 'New Customer', tab: 'new_customer' },
+  { id: 'plan', label: 'Air Ticket', tab: 'plan' },
+  { id: 'tour_calendar', label: 'Tour Calendar', tab: 'tour_calendar' },
+  { id: 'visa', label: 'Visa', tab: 'visa' },
+  { id: 'travel', label: 'Travel Calendar', tab: 'travel' },
+  { id: 'boarding_pass', label: 'Boarding Pass', tab: 'boarding_pass' },
+  { id: 'flight_report', label: 'Reports', tab: 'flight_report' },
+]
 const BOARDING_STORAGE_KEY = 'gowithus_boarding_stages_v1'
+const TOUR_STORAGE_KEY = 'gowithus_tour_events_v1'
 
 function getUserStorageKey(userId, key) {
   return `gowithus_user_${userId}_${key}`
@@ -155,13 +299,99 @@ function getDailyAgendaIndex() {
   return localDayEpoch % DAILY_TRAVEL_AGENDAS.length
 }
 
-function PassportDashboard({ userId }) {
-  const [activeTab, setActiveTab] = useState('dashboard') // 'dashboard' | 'customers' | 'upload' | 'expiring' | 'birthdays' | 'travel' | 'plan' | 'visa'
+const VALID_TABS = new Set([
+  'dashboard',
+  'customers',
+  'new_customer',
+  'upload',
+  'expiring',
+  'birthdays',
+  'travel',
+  'tour_calendar',
+  'plan',
+  'visa',
+  'visa_stage',
+  'boarding_pass',
+  'flight_report',
+])
+
+function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
+  const isSuperAdmin =
+    SUPER_ADMIN_EMAILS.includes((userEmail || '').trim().toLowerCase()) ||
+    userRole === 'super_admin'
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const hashTab = window.location.hash.replace(/^#\/?/, '').trim()
+      if (hashTab && VALID_TABS.has(hashTab)) return hashTab
+      const saved = sessionStorage.getItem(`gowithus_active_tab_${userId}`)
+      if (saved && VALID_TABS.has(saved)) return saved
+    } catch {
+      // Ignore storage errors
+    }
+    return 'dashboard'
+  })
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`gowithus_active_tab_${userId}`, activeTab)
+      if (window.location.hash !== `#/${activeTab}`) {
+        window.history.replaceState(null, '', `#/${activeTab}`)
+      }
+    } catch {
+      // Ignore storage/history errors
+    }
+  }, [userId, activeTab])
   const [expiringFilter, setExpiringFilter] = useState('within6m')
   const [visaStatusFilter, setVisaStatusFilter] = useState('ALL')
+  const [visaOpenAdd, setVisaOpenAdd] = useState(false)
   const [initialViewingTravel, setInitialViewingTravel] = useState(null)
   const [initialViewingVisa, setInitialViewingVisa] = useState(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [companyProfile, setCompanyProfile] = useState(() => {
+    try {
+      const saved = localStorage.getItem(COMPANY_PROFILE_KEY)
+      return saved ? { ...DEFAULT_COMPANY_PROFILE, ...JSON.parse(saved) } : DEFAULT_COMPANY_PROFILE
+    } catch {
+      return DEFAULT_COMPANY_PROFILE
+    }
+  })
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
+  const [deleteConfirm, setDeleteConfirm] = useState(null)
+
+  const requestDeleteConfirmation = (title, description, onConfirm) => {
+    if (!isSuperAdmin) return
+    setDeleteConfirm({
+      title,
+      description,
+      step: 1,
+      confirmText: '',
+      onConfirm,
+    })
+  }
+  const [searchScope, setSearchScope] = useState(SEARCH_SCOPES[0])
+  const [isSearchScopeOpen, setIsSearchScopeOpen] = useState(false)
+  const [searchText, setSearchText] = useState('')
+  const searchInputRef = useRef(null)
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (
+        e.key === '/' &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+      ) {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+  const [profileModalTab, setProfileModalTab] = useState('company')
+  const [profileDraft, setProfileDraft] = useState(DEFAULT_COMPANY_PROFILE)
+  const [newUserForm, setNewUserForm] = useState({ userName: '', email: '', password: '', role: 'staff' })
+  const [isCreatingUser, setIsCreatingUser] = useState(false)
+  const [newUserFeedback, setNewUserFeedback] = useState(null)
   const [dailyAgendaIndex, setDailyAgendaIndex] = useState(() => getDailyAgendaIndex())
   const dailyAgenda = DAILY_TRAVEL_AGENDAS[dailyAgendaIndex]
 
@@ -191,6 +421,21 @@ function PassportDashboard({ userId }) {
   const [boardingStages, setBoardingStages] = useState(() =>
     readUserStorage(userId, BOARDING_STORAGE_KEY, {})
   )
+  const [tourEvents, setTourEvents] = useState(() =>
+    readUserStorage(userId, TOUR_STORAGE_KEY, [])
+  )
+  const [tourOpenAdd, setTourOpenAdd] = useState(false)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        getUserStorageKey(userId, TOUR_STORAGE_KEY),
+        JSON.stringify(tourEvents)
+      )
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [userId, tourEvents])
 
   useEffect(() => {
     try {
@@ -247,7 +492,19 @@ function PassportDashboard({ userId }) {
         if (cancelled) return
         setDbStatus('active')
         if (remoteRecords.length > 0) {
-          setConfirmedRecords(remoteRecords)
+          setConfirmedRecords((localRecords) => {
+            const localById = new Map(localRecords.map((r) => [r.id, r]))
+            return remoteRecords.map((r) => {
+              const local = localById.get(r.id)
+              if (!local) return r
+              return {
+                ...r,
+                passport_preview: r.passport_preview || local.passport_preview || '',
+                passport_photo: r.passport_photo || local.passport_photo || '',
+                photo_name: r.photo_name || local.photo_name || '',
+              }
+            })
+          })
         } else {
           // If Supabase is empty but localStorage has records, sync them up once
           setConfirmedRecords((localRecords) => {
@@ -573,11 +830,13 @@ function PassportDashboard({ userId }) {
                       ...EMPTY_FIELDS,
                       ...r.fields,
                       address: r.additional_fields?.address || r.fields?.address || '',
+                      passport_photo: r.fields?.passport_photo || '',
                     },
                     initialFields: {
                       ...EMPTY_FIELDS,
                       ...r.fields,
                       address: r.additional_fields?.address || r.fields?.address || '',
+                      passport_photo: r.fields?.passport_photo || '',
                     },
                     fieldStatus: {
                       ...(r.field_status || {}),
@@ -615,11 +874,13 @@ function PassportDashboard({ userId }) {
               ...EMPTY_FIELDS,
               ...r.fields,
               address: r.additional_fields?.address || r.fields?.address || '',
+              passport_photo: r.fields?.passport_photo || '',
             },
             initialFields: {
               ...EMPTY_FIELDS,
               ...r.fields,
               address: r.additional_fields?.address || r.fields?.address || '',
+              passport_photo: r.fields?.passport_photo || '',
             },
             fieldStatus: {
                       ...(r.field_status || {}),
@@ -679,30 +940,48 @@ function PassportDashboard({ userId }) {
         scanAllPages: false,
       })
       const r = data.results[0]
+      const isPageSwitch = overrides.pageIndex !== undefined
       setQueue((prev) =>
-        prev.map((it) =>
-          it.id === activeItem.id
-            ? {
-                ...it,
-                previewUrl: r.preview_url,
-                fields: { ...EMPTY_FIELDS, ...r.fields },
-                initialFields: { ...EMPTY_FIELDS, ...r.fields },
-                fieldStatus: {
-                      ...(r.field_status || {}),
-                      ...(r.additional_field_status?.address
-                        ? { address: r.additional_field_status.address }
-                        : {}),
-                    },
-                warnings: r.warnings || [],
-                mrzFound: r.mrz_found,
-                overallConfidence: r.overall_confidence,
-                pageIndex: r.page_index,
-                pageCount: data.page_count,
-                rotation: nextRotation,
-                enhance: nextEnhance,
+        prev.map((it) => {
+          if (it.id !== activeItem.id) return it
+          const nextFields = { ...EMPTY_FIELDS, ...r.fields }
+          nextFields.address = r.additional_fields?.address || r.fields?.address || ''
+          nextFields.passport_photo = r.fields?.passport_photo || ''
+
+          if (isPageSwitch && it.fields) {
+            for (const key of Object.keys(nextFields)) {
+              const existing = String(it.fields[key] || '').trim()
+              if (existing) {
+                nextFields[key] = it.fields[key]
               }
-            : it
-        )
+            }
+          }
+
+          const incomingStatus = {
+            ...(r.field_status || {}),
+            ...(r.additional_field_status?.address
+              ? { address: r.additional_field_status.address }
+              : {}),
+          }
+          const mergedStatus = isPageSwitch
+            ? { ...(it.fieldStatus || {}), ...incomingStatus }
+            : incomingStatus
+
+          return {
+            ...it,
+            previewUrl: r.preview_url,
+            fields: nextFields,
+            initialFields: isPageSwitch ? it.initialFields || nextFields : nextFields,
+            fieldStatus: mergedStatus,
+            warnings: r.warnings || [],
+            mrzFound: r.mrz_found || (isPageSwitch ? it.mrzFound : false),
+            overallConfidence: r.overall_confidence ?? (isPageSwitch ? it.overallConfidence : null),
+            pageIndex: r.page_index,
+            pageCount: data.page_count,
+            rotation: nextRotation,
+            enhance: nextEnhance,
+          }
+        })
       )
     } catch (err) {
       showToast(err.message || 'Re-scan failed.', 'error')
@@ -766,10 +1045,33 @@ function PassportDashboard({ userId }) {
     )
   }
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!activeItem) return
-    // Store text-only 9 main passenger fields
-    const payload = { ...activeItem.fields }
+    let passportPreview =
+      activeItem.previewUrl && !activeItem.previewUrl.startsWith('blob:')
+        ? activeItem.previewUrl
+        : ''
+    if (activeItem.file) {
+      try {
+        const fileDataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+          reader.onerror = () => reject(new Error('Failed to read passport file'))
+          reader.readAsDataURL(activeItem.file)
+        })
+        if (fileDataUrl) {
+          passportPreview = fileDataUrl
+        }
+      } catch {
+        // Fallback to processed previewUrl
+      }
+    }
+    const passportDocName = activeItem.file?.name || activeItem.passport_doc_name || ''
+    const payload = {
+      ...activeItem.fields,
+      ...(passportPreview ? { passport_preview: passportPreview } : {}),
+      ...(passportDocName ? { passport_doc_name: passportDocName } : {}),
+    }
     const remaining = queue.filter((it) => it.id !== activeItem.id)
 
     if (activeItem.editingRecordId) {
@@ -801,58 +1103,157 @@ function PassportDashboard({ userId }) {
     }
 
     if (familyMode && familyHead) {
-      const matchInfo = checkFamilyMatch(payload, familyHead)
+      const patronymicMatch = autoMatchFamilyInRecords(payload, confirmedRecords)
+      const chosenParent =
+        patronymicMatch &&
+        (patronymicMatch.parent.first_name || '').trim().toUpperCase() ===
+          (payload.last_name || '').trim().toUpperCase()
+          ? patronymicMatch.parent
+          : confirmedRecords.find((r) => r.id === familyHead.id) || familyHead
+      const matchInfo = checkFamilyMatch(payload, chosenParent)
+      const relation = inferParentalRelation(payload, chosenParent, confirmedRecords)
       recordToSave = {
         ...recordToSave,
-        familyHeadId: familyHead.id,
-        familyHeadName: `${familyHead.first_name} ${familyHead.last_name}`.trim(),
-        familyRole: 'Member',
-        familyMatchReason: matchInfo?.reason || '',
+        familyHeadId: chosenParent.id,
+        familyHeadName: `${chosenParent.first_name} ${chosenParent.last_name}`.trim(),
+        familyRole: relation,
+        familyMatchReason:
+          patronymicMatch && chosenParent.id === patronymicMatch.parent.id
+            ? patronymicMatch.reason
+            : matchInfo?.reason || '',
         familyMatched: Boolean(matchInfo?.matched),
       }
-      setConfirmedRecords((prev) => [...prev, recordToSave])
+      const parentHasParent = Boolean(
+        chosenParent.familyHeadId &&
+          chosenParent.familyHeadId !== chosenParent.id &&
+          confirmedRecords.some((r) => r.id === chosenParent.familyHeadId)
+      )
+      const grandParentId = parentHasParent ? chosenParent.familyHeadId : null
+      const updatedParentRole = inferRootRole(chosenParent, false)
+
+      setConfirmedRecords((prev) => [
+        ...prev.map((r) => {
+          if (r.id === chosenParent.id && (!r.familyRole || r.familyRole === 'Head' || r.familyRole === 'Member')) {
+            return { ...r, familyRole: updatedParentRole }
+          }
+          if (grandParentId && r.id === grandParentId) {
+            return { ...r, familyRole: inferRootRole(r, true) }
+          }
+          return r
+        }),
+        recordToSave,
+      ])
       if (isSupabaseConfigured) {
         upsertPassportRecord(recordToSave).catch((err) => {
           console.error('Failed to save family member to Supabase:', err)
           showToast('Saved locally, but failed to sync to Supabase.', 'error')
         })
+        if (!chosenParent.familyRole || chosenParent.familyRole === 'Head' || chosenParent.familyRole === 'Member') {
+          updatePassportRecord(chosenParent.id, { familyRole: updatedParentRole }).catch(() => {})
+        }
+        if (grandParentId) {
+          const gp = confirmedRecords.find((r) => r.id === grandParentId)
+          if (gp) {
+            updatePassportRecord(grandParentId, { familyRole: inferRootRole(gp, true) }).catch(() => {})
+          }
+        }
       }
       showToast(
         matchInfo?.matched
-          ? 'Family member matched & stored.'
+          ? `Linked under ${chosenParent.first_name} ${chosenParent.last_name} as ${relation}.`
           : 'Passenger stored under family group.'
       )
     } else {
-      // First/standalone passenger: mark as potential Family Head and ask Add Family Members or Skip
-      recordToSave = {
-        ...recordToSave,
-        familyHeadId: newId,
-        familyHeadName: `${payload.first_name} ${payload.last_name}`.trim(),
-        familyRole: familyMode ? 'Head' : '',
-      }
-      setConfirmedRecords((prev) => [...prev, recordToSave])
-      if (isSupabaseConfigured) {
-        upsertPassportRecord(recordToSave).catch((err) => {
-          console.error('Failed to save record to Supabase:', err)
-          showToast('Saved locally, but failed to sync to Supabase.', 'error')
-        })
-      }
-      if (familyMode) {
-        setFamilyHead({
-          id: newId,
-          first_name: payload.first_name,
-          last_name: payload.last_name,
-        })
-        showToast('Family Head saved! Now upload family member passport(s).')
-      } else if (remaining.length === 0) {
-        setFamilyPromptRecord({
-          id: newId,
-          first_name: payload.first_name,
-          last_name: payload.last_name,
-        })
-        showToast('Passenger record saved!')
+      const autoMatch = autoMatchFamilyInRecords(payload, confirmedRecords)
+      if (autoMatch) {
+        const parent = autoMatch.parent
+        const parentHasParent = Boolean(
+          parent.familyHeadId &&
+            parent.familyHeadId !== parent.id &&
+            confirmedRecords.some((r) => r.id === parent.familyHeadId)
+        )
+        const updatedParentRole =
+          !parent.familyRole || parent.familyRole === 'Head' || parent.familyRole === 'Member'
+            ? parentHasParent
+              ? inferRootRole(parent, false)
+              : inferRootRole(parent, false)
+            : parent.familyRole
+
+        recordToSave = {
+          ...recordToSave,
+          familyHeadId: parent.id,
+          familyHeadName: `${parent.first_name} ${parent.last_name}`.trim(),
+          familyRole: autoMatch.relation,
+          familyMatchReason: autoMatch.reason,
+          familyMatched: true,
+        }
+
+        // If parent itself has a grandparent, promote grandparent to Grandfather/Grandmother
+        const grandParentId = parentHasParent ? parent.familyHeadId : null
+
+        setConfirmedRecords((prev) => [
+          ...prev.map((r) => {
+            if (r.id === parent.id && r.familyRole !== updatedParentRole) {
+              return { ...r, familyRole: updatedParentRole }
+            }
+            if (grandParentId && r.id === grandParentId) {
+              const gpRole = inferRootRole(r, true)
+              if (r.familyRole !== gpRole) return { ...r, familyRole: gpRole }
+            }
+            return r
+          }),
+          recordToSave,
+        ])
+        if (isSupabaseConfigured) {
+          upsertPassportRecord(recordToSave).catch((err) => {
+            console.error('Failed to save record to Supabase:', err)
+            showToast('Saved locally, but failed to sync to Supabase.', 'error')
+          })
+          if (parent.familyRole !== updatedParentRole) {
+            updatePassportRecord(parent.id, { familyRole: updatedParentRole }).catch(() => {})
+          }
+          if (grandParentId) {
+            const gp = confirmedRecords.find((r) => r.id === grandParentId)
+            if (gp) {
+              updatePassportRecord(grandParentId, { familyRole: inferRootRole(gp, true) }).catch(() => {})
+            }
+          }
+        }
+        showToast(`Auto-linked to ${parent.first_name} ${parent.last_name} as ${autoMatch.relation}.`)
       } else {
-        showToast('Passenger record confirmed and added to Stored Data.')
+        // First/standalone passenger: mark as potential Family Head and ask Add Family Members or Skip
+        recordToSave = {
+          ...recordToSave,
+          familyHeadId: newId,
+          familyHeadName: `${payload.first_name} ${payload.last_name}`.trim(),
+          familyRole: familyMode ? inferRootRole(payload, false) : '',
+        }
+        setConfirmedRecords((prev) => [...prev, recordToSave])
+        if (isSupabaseConfigured) {
+          upsertPassportRecord(recordToSave).catch((err) => {
+            console.error('Failed to save record to Supabase:', err)
+            showToast('Saved locally, but failed to sync to Supabase.', 'error')
+          })
+        }
+        if (familyMode) {
+          setFamilyHead({
+            id: newId,
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+            date_of_birth: payload.date_of_birth,
+            title: payload.title,
+          })
+          showToast('Family Head saved! Now upload family member passport(s).')
+        } else if (remaining.length === 0) {
+          setFamilyPromptRecord({
+            id: newId,
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+          })
+          showToast('Passenger record saved!')
+        } else {
+          showToast('Passenger record confirmed and added to Stored Data.')
+        }
       }
     }
 
@@ -876,7 +1277,7 @@ function PassportDashboard({ userId }) {
       editingRecordId: rec.id,
       file: null,
       filename: `${rec.first_name || 'Passenger'} ${rec.last_name || ''}`.trim(),
-      previewUrl: '',
+      previewUrl: rec.passport_preview || rec.passport_photo || rec.photo_url || '',
       fields: {
         title: rec.title || '',
         first_name: rec.first_name || '',
@@ -1026,95 +1427,305 @@ function PassportDashboard({ userId }) {
         </div>
       )}
 
-      {/* Top App Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white shadow-2xs">
-        <div className="h-1 w-full bg-gradient-to-r from-slate-800 via-slate-400 to-slate-200" />
-        <div className="flex items-center justify-between gap-3 px-3 py-2 sm:px-5">
+      {/* Top App Bar (Zoho-style Dark Navy Header) */}
+      <header className="sticky top-0 z-40 border-b border-slate-800 bg-[#1E2538] text-white shadow-sm">
+        <div className="flex h-12 items-center justify-between gap-3 px-3 sm:px-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-800 hover:bg-slate-200 lg:hidden"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20 lg:hidden"
               aria-label="Toggle navigation menu"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
-            <img
-              src="/gowithus-logo.png"
-              alt="Go With Us.in"
-              className="h-10 w-auto shrink-0 object-contain sm:h-11"
-            />
-            <div className="hidden border-l border-slate-200 pl-3 sm:block">
-              <h1 className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">
-                Go With Us Holidays
+            <div className="flex items-center gap-2.5">
+              <img
+                src={companyProfile.logoUrl || '/gowithus-logo.png'}
+                alt={companyProfile.companyName}
+                className="h-7 w-auto max-w-[110px] shrink-0 rounded bg-white/95 px-1 py-0.5 object-contain"
+              />
+              <h1 className="hidden text-sm font-bold tracking-tight text-white sm:block">
+                {companyProfile.companyName}
               </h1>
+            </div>
+
+            <div className="hidden items-center gap-1.5 pl-3 md:flex">
+              <div className="relative flex h-7 items-center rounded-md border border-slate-600/70 bg-[#2B344C] focus-within:border-[#2474E5] focus-within:bg-[#313B56]">
+                <button
+                  type="button"
+                  onClick={() => setIsSearchScopeOpen((v) => !v)}
+                  title="Select search category"
+                  className="flex h-full items-center gap-1 border-r border-slate-600/70 px-2 text-slate-300 transition hover:text-white"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder={`Search in ${searchScope.label} ( / )`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setIsSearchScopeOpen(false)
+                      setActiveTab(searchScope.tab)
+                    } else if (e.key === 'Escape') {
+                      setIsSearchScopeOpen(false)
+                      setSearchText('')
+                    }
+                  }}
+                  className="h-full w-52 bg-transparent px-2.5 text-xs text-slate-100 placeholder:text-slate-400 outline-none"
+                />
+
+                {isSearchScopeOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setIsSearchScopeOpen(false)}
+                    />
+                    <div className="absolute left-0 top-9 z-50 w-56 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-800 shadow-xl">
+                      {SEARCH_SCOPES.map((scope) => {
+                        const isSelected = scope.id === searchScope.id
+                        return (
+                          <button
+                            key={scope.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchScope(scope)
+                              setIsSearchScopeOpen(false)
+                              searchInputRef.current?.focus()
+                            }}
+                            className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs font-medium transition ${
+                              isSelected
+                                ? 'bg-slate-100 text-slate-900 font-semibold'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span>{scope.label}</span>
+                            {isSelected && <Check className="h-3.5 w-3.5 text-[#2474E5]" />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                )}
+
+                {searchText.trim().length > 0 && !isSearchScopeOpen && (
+                  <div className="absolute left-0 top-9 z-50 max-h-64 w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1.5 text-slate-800 shadow-xl">
+                    {(() => {
+                      const q = searchText.trim().toLowerCase()
+                      const matches =
+                        searchScope.id === 'customers'
+                          ? confirmedRecords
+                              .filter((r) =>
+                                [r.first_name, r.last_name, r.passport_number, r.phone_number, r.company_name]
+                                  .join(' ')
+                                  .toLowerCase()
+                                  .includes(q)
+                              )
+                              .slice(0, 6)
+                              .map((r) => ({
+                                id: r.id,
+                                title: [r.title, r.first_name, r.last_name].filter(Boolean).join(' ') || 'Customer',
+                                sub: `${r.passport_number || '—'} • ${r.nationality || ''}`,
+                                onPick: () => {
+                                  setActiveTab('customers')
+                                  setSearchText('')
+                                },
+                              }))
+                          : searchScope.id === 'visa'
+                            ? visaRecords
+                                .filter((v) =>
+                                  [v.passenger_name, v.country, v.visa_type, v.status]
+                                    .join(' ')
+                                    .toLowerCase()
+                                    .includes(q)
+                                )
+                                .slice(0, 6)
+                                .map((v) => ({
+                                  id: v.id,
+                                  title: v.passenger_name || 'Visa',
+                                  sub: `${v.country || ''} • ${v.status || ''}`,
+                                  onPick: () => {
+                                    setInitialViewingVisa(v)
+                                    setActiveTab('visa')
+                                    setSearchText('')
+                                  },
+                                }))
+                            : travelEvents
+                                .filter((ev) =>
+                                  [ev.passenger_name, ev.flight_number, ev.pnr, ev.travel_from, ev.travel_to, ev.travel_date]
+                                    .join(' ')
+                                    .toLowerCase()
+                                    .includes(q)
+                                )
+                                .slice(0, 6)
+                                .map((ev) => ({
+                                  id: ev.id,
+                                  title: `${ev.passenger_name || 'Passenger'} (${ev.flight_number || ev.pnr || ''})`,
+                                  sub: `${ev.travel_date || ''} • ${ev.travel_from || ''} → ${ev.travel_to || ''}`,
+                                  onPick: () => {
+                                    setInitialViewingTravel(ev)
+                                    setActiveTab(searchScope.tab)
+                                    setSearchText('')
+                                  },
+                                }))
+                      if (matches.length === 0) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(searchScope.tab)
+                              setSearchText('')
+                            }}
+                            className="w-full rounded-md px-3 py-2 text-left text-xs text-slate-500 hover:bg-slate-50"
+                          >
+                            Open {searchScope.label} →
+                          </button>
+                        )
+                      }
+                      return matches.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={m.onPick}
+                          className="flex w-full flex-col rounded-md px-3 py-1.5 text-left transition hover:bg-slate-50"
+                        >
+                          <span className="truncate text-xs font-semibold text-slate-900">{m.title}</span>
+                          <span className="truncate text-[10px] text-slate-500">{m.sub}</span>
+                        </button>
+                      ))
+                    })()}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                setDbStatus('checking')
-                checkDatabaseHealth().then((ok) =>
-                  setDbStatus(ok ? 'active' : 'inactive')
-                )
+                setProfileDraft(companyProfile)
+                setProfileModalTab('company')
+                setNewUserFeedback(null)
+                setIsAccountMenuOpen(false)
+                setIsProfileModalOpen(true)
               }}
-              title={
-                dbStatus === 'active'
-                  ? 'Database Active (click to re-check)'
-                  : dbStatus === 'inactive'
-                    ? 'Database Deactivated (click to re-check)'
-                    : 'Checking Database...'
-              }
-              aria-label={
-                dbStatus === 'active'
-                  ? 'Database Active'
-                  : dbStatus === 'inactive'
-                    ? 'Database Deactivated'
-                    : 'Checking Database'
-              }
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white shadow-2xs transition hover:bg-slate-50"
+              title="Edit Company Profile"
+              className="hidden items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-200 transition hover:bg-white/10 sm:flex"
             >
-              <span
-                className={`inline-flex h-3 w-3 rounded-full ${
-                  dbStatus === 'active'
-                    ? 'bg-emerald-500'
-                    : dbStatus === 'inactive'
-                      ? 'bg-red-500'
-                      : 'bg-slate-400'
-                }`}
-              />
+              <span className="max-w-[130px] truncate">
+                {companyProfile.companyName || companyProfile.shortName}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
             </button>
 
-            <div className="flex flex-col items-end gap-1">
-              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5">
-                <img
-                  src="/gowithus-logo.png"
-                  alt="GoWithUs Profile"
-                  className="h-4 w-4 rounded-full object-contain"
+            <span className="hidden h-4 w-px bg-slate-600/70 sm:inline-block" />
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('boarding_pass')}
+              title="Flight & Boarding Alerts"
+              className="relative flex h-7 w-7 items-center justify-center rounded-md text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <Bell className="h-4 w-4" />
+              {flightAlerts.length > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+                  {flightAlerts.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAccountMenuOpen((v) => !v)}
+              title="Account & Sign Out"
+              aria-label="Account menu"
+              className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-slate-400/70 bg-slate-200 text-slate-600 transition hover:border-white"
+            >
+              <User className="h-4 w-4" />
+            </button>
+
+            {/* Zoho-style Account Popover */}
+            {isAccountMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setIsAccountMenuOpen(false)}
                 />
-                <span className="text-[11px] font-bold text-slate-800">GoWithUs</span>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  const { error } = await supabase.auth.signOut()
-                  if (error) showToast(error.message, 'error')
-                }}
-                title="Logout"
-                aria-label="Logout"
-                className="flex h-7 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-bold text-red-700 shadow-2xs transition hover:bg-red-100"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>Logout</span>
-              </button>
-            </div>
+                <div className="absolute right-0 top-11 z-50 w-72 rounded-lg border border-slate-200 bg-white p-4 text-slate-800 shadow-xl">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-400">
+                        <User className="h-6 w-6" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-extrabold uppercase tracking-wide text-slate-900">
+                          {companyProfile.companyName || 'GO WITH US HOLIDAYS'}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">
+                          {userEmail || 'info@gowithus.in'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsAccountMenuOpen(false)}
+                      className="rounded p-0.5 text-red-500 hover:bg-red-50"
+                      aria-label="Close account menu"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <p className="mt-3 text-[11px] text-slate-500">
+                    Role:{' '}
+                    <span className="font-semibold text-slate-800">
+                      {isSuperAdmin ? 'Super Admin' : 'Staff'}
+                    </span>
+                    {' • '}ID: <span className="font-mono text-slate-700">{String(userId || '').slice(0, 12)}</span>
+                  </p>
+
+                  <div className="my-3 border-t border-slate-100" />
+
+                  <div className="flex items-center justify-between text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAccountMenuOpen(false)
+                        setProfileDraft(companyProfile)
+                        setProfileModalTab('company')
+                        setNewUserFeedback(null)
+                        setIsProfileModalOpen(true)
+                      }}
+                      className="font-medium text-[#2474E5] hover:underline"
+                    >
+                      My Account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setIsAccountMenuOpen(false)
+                        const { error } = await supabase.auth.signOut()
+                        if (error) showToast(error.message, 'error')
+                      }}
+                      className="inline-flex items-center gap-1.5 font-semibold text-red-500 hover:text-red-700"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-69px)]">
+      <div className="flex min-h-[calc(100vh-49px)]">
         {/* Mobile Sidebar Backdrop */}
         {mobileMenuOpen && (
           <div
@@ -1123,27 +1734,24 @@ function PassportDashboard({ userId }) {
           />
         )}
 
-        {/* Left Side Panel Menu (White & Grey) */}
+        {/* Left Side Panel Menu (Zoho-style Light Grey Sidebar) */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col justify-between border-r border-slate-200 bg-slate-100 pt-4 text-slate-700 shadow-xs transition-transform lg:static lg:translate-x-0 ${
+          className={`fixed bottom-0 left-0 top-12 z-30 flex w-56 shrink-0 flex-col justify-between overflow-y-auto border-r border-slate-200 bg-[#F7F8FA] pt-3 text-slate-700 transition-transform lg:sticky lg:top-12 lg:h-[calc(100vh-49px)] lg:translate-x-0 ${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
-          <div className="px-3">
-            <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-              Travel Desk
-            </p>
-            <nav className="space-y-1.5">
+          <div className="px-2.5">
+            <nav className="space-y-1">
               <button
                 type="button"
                 onClick={() => {
                   setActiveTab('dashboard')
                   setMobileMenuOpen(false)
                 }}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'dashboard'
-                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -1152,90 +1760,304 @@ function PassportDashboard({ userId }) {
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('customers')
-                  setMobileMenuOpen(false)
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                  activeTab === 'customers' || activeTab === 'upload'
-                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+              <div
+                className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                  activeTab === 'customers' || activeTab === 'upload' || activeTab === 'new_customer'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5">
-                  <Database className="h-4 w-4" />
-                  <span>Customer Data</span>
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                    activeTab === 'customers' || activeTab === 'upload'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-200 text-slate-700'
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('customers')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex flex-1 items-center gap-2.5 text-left"
+                >
+                  <Database className="h-4 w-4 shrink-0" />
+                  <span>Customers</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('new_customer')
+                    setMobileMenuOpen(false)
+                  }}
+                  title="New Customer"
+                  aria-label="New Customer"
+                  className={`flex h-5 w-5 items-center justify-center rounded transition ${
+                    activeTab === 'customers' || activeTab === 'upload' || activeTab === 'new_customer'
+                      ? 'bg-white/20 text-white hover:bg-white/30'
+                      : 'bg-slate-200/80 text-slate-600 hover:bg-[#2474E5] hover:text-white'
                   }`}
                 >
-                  {confirmedRecords.length}
-                </span>
-              </button>
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setInitialViewingTravel(null)
-                  setActiveTab('plan')
-                  setMobileMenuOpen(false)
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                  activeTab === 'plan'
-                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+              <div
+                className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                  activeTab === 'plan' || activeTab === 'travel'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5">
-                  <CalendarDays className="h-4 w-4" />
-                  <span>Travel Plan</span>
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                    activeTab === 'plan'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-200 text-slate-700'
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitialViewingTravel(null)
+                    setActiveTab('plan')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex flex-1 items-center gap-2.5 text-left"
+                >
+                  <CalendarDays className="h-4 w-4 shrink-0" />
+                  <span>Air Ticket</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitialViewingTravel(null)
+                    setActiveTab('travel')
+                    setMobileMenuOpen(false)
+                  }}
+                  title="Add Air Ticket"
+                  aria-label="Add Air Ticket"
+                  className={`flex h-5 w-5 items-center justify-center rounded transition ${
+                    activeTab === 'plan' || activeTab === 'travel'
+                      ? 'bg-white/20 text-white hover:bg-white/30'
+                      : 'bg-slate-200/80 text-slate-600 hover:bg-[#2474E5] hover:text-white'
                   }`}
                 >
-                  {travelEvents.length}
-                </span>
-              </button>
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setInitialViewingVisa(null)
-                  setVisaStatusFilter('ALL')
-                  setActiveTab('visa')
-                  setMobileMenuOpen(false)
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+              <div
+                className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                  activeTab === 'tour_calendar'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTourOpenAdd(false)
+                    setActiveTab('tour_calendar')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex flex-1 items-center gap-2.5 text-left"
+                >
+                  <CalendarDays className="h-4 w-4 shrink-0" />
+                  <span>Tour Calendar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTourOpenAdd(true)
+                    setActiveTab('tour_calendar')
+                    setMobileMenuOpen(false)
+                  }}
+                  title="Add Tour"
+                  aria-label="Add Tour"
+                  className={`flex h-5 w-5 items-center justify-center rounded transition ${
+                    activeTab === 'tour_calendar'
+                      ? 'bg-white/20 text-white hover:bg-white/30'
+                      : 'bg-slate-200/80 text-slate-600 hover:bg-[#2474E5] hover:text-white'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div
+                className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'visa'
-                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitialViewingVisa(null)
+                    setVisaStatusFilter('ALL')
+                    setVisaOpenAdd(false)
+                    setActiveTab('visa')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex flex-1 items-center gap-2.5 text-left"
+                >
+                  <FileBadge2 className="h-4 w-4 shrink-0" />
+                  <span>Visa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitialViewingVisa(null)
+                    setVisaStatusFilter('ALL')
+                    setVisaOpenAdd(true)
+                    setActiveTab('visa')
+                    setMobileMenuOpen(false)
+                  }}
+                  title="Add Visa"
+                  aria-label="Add Visa"
+                  className={`flex h-5 w-5 items-center justify-center rounded transition ${
+                    activeTab === 'visa'
+                      ? 'bg-white/20 text-white hover:bg-white/30'
+                      : 'bg-slate-200/80 text-slate-600 hover:bg-[#2474E5] hover:text-white'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('flight_report')
+                  setMobileMenuOpen(false)
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                  activeTab === 'flight_report'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <FileBadge2 className="h-4 w-4" />
-                  <span>Visa</span>
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                    activeTab === 'visa'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-200 text-slate-700'
-                  }`}
-                >
-                  {visaRecords.length}
+                  <FileText className="h-4 w-4" />
+                  <span>Reports</span>
                 </span>
               </button>
             </nav>
+          </div>
+
+          {/* Quick Summary (Compact 2x2 at Bottom of Sidebar) */}
+          <div className="border-t border-slate-200 p-2">
+            <div className="rounded-lg border border-slate-200 bg-white p-2 shadow-2xs">
+              <p className="mb-1.5 px-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                Quick Summary
+              </p>
+              <div className="grid grid-cols-2 gap-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('customers')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-slate-600 hover:bg-slate-100"
+                >
+                  <span>Cust.</span>
+                  <span className="font-bold text-slate-900">{confirmedRecords.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitialViewingTravel(null)
+                    setActiveTab('plan')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-slate-600 hover:bg-slate-100"
+                >
+                  <span>Tickets</span>
+                  <span className="font-bold text-[#2474E5]">
+                    {
+                      travelEvents.filter((ev) => {
+                        const todayStart = new Date()
+                        todayStart.setHours(0, 0, 0, 0)
+                        const parseD = (s) => {
+                          const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((s || '').trim())
+                          return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : null
+                        }
+                        const d1 = parseD(ev.travel_date)
+                        const d2 = ev.return_date ? parseD(ev.return_date) : null
+                        return (d1 && d1 >= todayStart) || (d2 && d2 >= todayStart)
+                      }).length
+                    }
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitialViewingVisa(null)
+                    setVisaStatusFilter('ALL')
+                    setActiveTab('visa')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
+                  title="Pending Visas"
+                >
+                  <span>P.Visa</span>
+                  <span className="font-bold text-amber-600">
+                    {
+                      visaRecords.filter(
+                        (v) =>
+                          ![
+                            'Approved',
+                            'Ready for Collection',
+                            'Document ready to collect',
+                            'Rejected',
+                          ].includes(v.status)
+                      ).length
+                    }
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('boarding_pass')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
+                  title="Pending Boarding (48h)"
+                >
+                  <span>P.Brd</span>
+                  <span className="font-bold text-amber-600">
+                    {
+                      (() => {
+                        const nowMs = Date.now()
+                        const parseTs = (dStr, tStr) => {
+                          const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((dStr || '').trim())
+                          if (!m) return null
+                          const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+                          const tm = /^(\d{1,2}):(\d{2})/.exec((tStr || '').trim())
+                          if (tm) d.setHours(Number(tm[1]), Number(tm[2]), 0, 0)
+                          else d.setHours(9, 0, 0, 0)
+                          return d.getTime()
+                        }
+                        const doneStages = new Set([
+                          'Completed & Sent to WhatsApp / Email',
+                          'Boarding Pass Issued',
+                          'Completed',
+                        ])
+                        let pendingCount = 0
+                        for (const ev of travelEvents) {
+                          const outTs = parseTs(ev.travel_date, ev.departure_time)
+                          if (outTs !== null) {
+                            const hrs = (outTs - nowMs) / 3600000
+                            if (hrs >= 0 && hrs <= 48 && !doneStages.has(boardingStages[`${ev.id}-outbound`] || 'Web Check-in Open')) {
+                              pendingCount += 1
+                            }
+                          }
+                          if (ev.return_date) {
+                            const retTs = parseTs(ev.return_date, ev.return_departure_time)
+                            if (retTs !== null) {
+                              const hrs = (retTs - nowMs) / 3600000
+                              if (hrs >= 0 && hrs <= 48 && !doneStages.has(boardingStages[`${ev.id}-return`] || 'Web Check-in Open')) {
+                                pendingCount += 1
+                              }
+                            }
+                          }
+                        }
+                        return pendingCount
+                      })()
+                    }
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         </aside>
 
@@ -1307,8 +2129,10 @@ function PassportDashboard({ userId }) {
             <DashboardSection
               records={confirmedRecords}
               travelEvents={travelEvents}
+              tourEvents={tourEvents}
               visaRecords={visaRecords}
               boardingStages={boardingStages}
+              companyProfile={companyProfile}
               onNavigate={(tab) => setActiveTab(tab)}
               onViewExpiring={(mode) => {
                 setExpiringFilter(mode || 'within6m')
@@ -1318,6 +2142,10 @@ function PassportDashboard({ userId }) {
               onViewBoardingPass={() => setActiveTab('boarding_pass')}
               onViewReport={() => setActiveTab('flight_report')}
               onViewTravelCalendar={() => setActiveTab('travel')}
+              onViewTourCalendar={() => {
+                setTourOpenAdd(false)
+                setActiveTab('tour_calendar')
+              }}
               onViewVisa={(st) => {
                 if (st && st !== 'ALL') {
                   setVisaStatusFilter(st)
@@ -1365,12 +2193,13 @@ function PassportDashboard({ userId }) {
           {/* Visa Page */}
           {activeTab === 'visa' && (
             <VisaSection
-              key={`${visaStatusFilter}-${initialViewingVisa?.id || 'list'}`}
+              key={`${visaStatusFilter}-${initialViewingVisa?.id || 'list'}-${visaOpenAdd ? 'add' : 'view'}`}
               visas={visaRecords}
               records={confirmedRecords}
               countries={countries}
               initialStatusFilter={visaStatusFilter}
               initialViewingVisa={initialViewingVisa}
+              initialOpenAdd={visaOpenAdd}
               onSaveVisa={async (v, prevStatus, forceSendEmail = false) => {
                 setVisaRecords((prev) => {
                   const exists = prev.some((item) => item.id === v.id)
@@ -1418,14 +2247,28 @@ function PassportDashboard({ userId }) {
                   showToast('Visa record saved.')
                 }
               }}
-              onDeleteVisa={(id) => {
-                setVisaRecords((prev) => prev.filter((v) => v.id !== id))
-                if (isSupabaseConfigured) {
-                  deleteVisaRecord(id).catch((err) => {
-                    console.error('Failed to delete visa record from Supabase:', err)
-                  })
-                }
-              }}
+              onDeleteVisa={
+                isSuperAdmin
+                  ? (id) => {
+                      const target = visaRecords.find((v) => v.id === id)
+                      requestDeleteConfirmation(
+                        'Delete Visa Record',
+                        target
+                          ? `${target.passenger_name || 'Customer'} — ${target.country || 'Visa'}`
+                          : 'This visa record will be permanently removed.',
+                        () => {
+                          setVisaRecords((prev) => prev.filter((v) => v.id !== id))
+                          if (isSupabaseConfigured) {
+                            deleteVisaRecord(id).catch((err) => {
+                              console.error('Failed to delete visa record from Supabase:', err)
+                            })
+                          }
+                          showToast('Visa record deleted.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -1437,14 +2280,60 @@ function PassportDashboard({ userId }) {
               events={travelEvents}
               records={confirmedRecords}
               initialViewingEvent={initialViewingTravel}
-              onDeleteEvent={(id) => {
-                setTravelEvents((prev) => prev.filter((e) => e.id !== id))
-                if (isSupabaseConfigured) {
-                  deleteTravelEvent(id).catch((err) => {
-                    console.error('Failed to delete travel event from Supabase:', err)
-                  })
-                }
+              onDeleteEvent={
+                isSuperAdmin
+                  ? (id) => {
+                      const cleanId = String(id).replace(/-return$/, '')
+                      const target = travelEvents.find((e) => e.id === cleanId || e.id === id)
+                      requestDeleteConfirmation(
+                        'Delete Air Ticket / Travel Schedule',
+                        target
+                          ? `${target.passenger_name || 'Passenger'} • ${target.flight_number || target.travel_date || ''}`
+                          : 'This travel schedule will be permanently removed.',
+                        () => {
+                          setTravelEvents((prev) => prev.filter((e) => e.id !== cleanId && e.id !== id))
+                          if (isSupabaseConfigured) {
+                            deleteTravelEvent(cleanId).catch((err) => {
+                              console.error('Failed to delete travel event from Supabase:', err)
+                            })
+                          }
+                          showToast('Travel schedule deleted.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
+            />
+          )}
+
+          {/* Tour Calendar Page */}
+          {activeTab === 'tour_calendar' && (
+            <TourCalendarSection
+              tours={tourEvents}
+              records={confirmedRecords}
+              openAddInitially={tourOpenAdd}
+              onBack={() => setActiveTab('dashboard')}
+              onAddTour={(t) => {
+                setTourEvents((prev) => [...prev, t])
+                showToast('Tour schedule added.')
               }}
+              onDeleteTour={
+                isSuperAdmin
+                  ? (id) => {
+                      const target = tourEvents.find((t) => t.id === id)
+                      requestDeleteConfirm(
+                        'Delete Tour Schedule',
+                        `Are you sure you want to delete the tour schedule for "${
+                          target?.passenger_name || 'this passenger'
+                        }"?`,
+                        () => {
+                          setTourEvents((prev) => prev.filter((t) => t.id !== id))
+                          showToast('Tour schedule deleted.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -1464,14 +2353,29 @@ function PassportDashboard({ userId }) {
                 }
                 showToast('Travel schedule added.')
               }}
-              onDeleteEvent={(id) => {
-                setTravelEvents((prev) => prev.filter((e) => e.id !== id))
-                if (isSupabaseConfigured) {
-                  deleteTravelEvent(id).catch((err) => {
-                    console.error('Failed to delete travel event from Supabase:', err)
-                  })
-                }
-              }}
+              onDeleteEvent={
+                isSuperAdmin
+                  ? (id) => {
+                      const cleanId = String(id).replace(/-return$/, '')
+                      const target = travelEvents.find((e) => e.id === cleanId || e.id === id)
+                      requestDeleteConfirmation(
+                        'Delete Air Ticket / Travel Schedule',
+                        target
+                          ? `${target.passenger_name || 'Passenger'} • ${target.flight_number || target.travel_date || ''}`
+                          : 'This travel schedule will be permanently removed.',
+                        () => {
+                          setTravelEvents((prev) => prev.filter((e) => e.id !== cleanId && e.id !== id))
+                          if (isSupabaseConfigured) {
+                            deleteTravelEvent(cleanId).catch((err) => {
+                              console.error('Failed to delete travel event from Supabase:', err)
+                            })
+                          }
+                          showToast('Travel schedule deleted.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -1498,6 +2402,28 @@ function PassportDashboard({ userId }) {
             />
           )}
 
+          {/* New Customer Page */}
+          {activeTab === 'new_customer' && (
+            <NewCustomerSection
+              onBack={() => setActiveTab('customers')}
+              onOpenPassportScanner={() => {
+                setIsUploadExpanded(true)
+                setActiveTab('upload')
+              }}
+              onSaveCustomer={(newRec) => {
+                setConfirmedRecords((prev) => [newRec, ...prev])
+                if (isSupabaseConfigured) {
+                  upsertPassportRecords([newRec]).catch((err) => {
+                    console.error('Failed to save customer to Supabase:', err)
+                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
+                  })
+                }
+                showToast('Customer added successfully.')
+                setActiveTab('customers')
+              }}
+            />
+          )}
+
           {/* Scan & Upload Page */}
           {activeTab === 'upload' && (
             <>
@@ -1507,7 +2433,7 @@ function PassportDashboard({ userId }) {
                   onClick={() => setActiveTab('customers')}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
                 >
-                  <span>← Back to Customer Data</span>
+                  <span>← Back to Customers</span>
                 </button>
               </div>
       {/* Upload Section (auto-compacts after fetch so details stay on top) */}
@@ -1852,49 +2778,461 @@ function PassportDashboard({ userId }) {
                 setVisaStatusFilter('ALL')
                 setActiveTab('visa')
               }}
+              onAttachPassportMedia={(recId, dataUrl) => {
+                setConfirmedRecords((prev) =>
+                  prev.map((r) =>
+                    r.id === recId ? { ...r, passport_preview: dataUrl } : r
+                  )
+                )
+                const target = confirmedRecords.find((r) => r.id === recId)
+                if (isSupabaseConfigured && target) {
+                  updatePassportRecord(recId, {
+                    passport_photo: target.passport_photo || '',
+                    passport_preview: dataUrl,
+                  }).catch((err) => {
+                    console.error('Failed to save passport preview to Supabase:', err)
+                  })
+                }
+                showToast('Passport document attached.')
+              }}
+              onAddFamilyMember={(headRec) => {
+                setFamilyMode(true)
+                setFamilyHead({
+                  id: headRec.id,
+                  first_name: headRec.first_name,
+                  last_name: headRec.last_name,
+                  date_of_birth: headRec.date_of_birth,
+                  title: headRec.title,
+                })
+                setIsUploadExpanded(true)
+                setActiveTab('upload')
+                showToast(
+                  `Adding family member under ${[headRec.first_name, headRec.last_name]
+                    .filter(Boolean)
+                    .join(' ')}.`
+                )
+              }}
               onEditRecord={handleEditRecord}
-              onDeleteRecord={(id) => {
-                setConfirmedRecords((prev) => prev.filter((r) => r.id !== id))
-                if (isSupabaseConfigured) {
-                  deletePassportRecord(id).catch((err) => {
-                    console.error('Failed to delete record from Supabase:', err)
-                    showToast('Deleted locally, but failed to delete from Supabase.', 'error')
-                  })
-                }
-              }}
-              onClearAll={() => {
-                setConfirmedRecords([])
-                if (isSupabaseConfigured) {
-                  clearAllPassportRecords().catch((err) => {
-                    console.error('Failed to clear records from Supabase:', err)
-                    showToast('Cleared locally, but failed to clear Supabase.', 'error')
-                  })
-                }
-              }}
+              onDeleteRecord={
+                isSuperAdmin
+                  ? (id) => {
+                      const target = confirmedRecords.find((r) => r.id === id)
+                      const label = target
+                        ? [target.title, target.first_name, target.last_name].filter(Boolean).join(' ')
+                        : 'Customer record'
+                      requestDeleteConfirmation(
+                        'Delete Customer Record',
+                        `${label}${target?.passport_number ? ` (${target.passport_number})` : ''}`,
+                        () => {
+                          setConfirmedRecords((prev) => prev.filter((r) => r.id !== id))
+                          if (isSupabaseConfigured) {
+                            deletePassportRecord(id).catch((err) => {
+                              console.error('Failed to delete record from Supabase:', err)
+                              showToast('Deleted locally, but failed to delete from Supabase.', 'error')
+                            })
+                          }
+                          showToast('Customer record deleted.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
+              onClearAll={
+                isSuperAdmin
+                  ? () => {
+                      requestDeleteConfirmation(
+                        'Clear All Customer Records',
+                        `All ${confirmedRecords.length} stored customer passport record(s) will be permanently deleted.`,
+                        () => {
+                          setConfirmedRecords([])
+                          if (isSupabaseConfigured) {
+                            clearAllPassportRecords().catch((err) => {
+                              console.error('Failed to clear records from Supabase:', err)
+                              showToast('Cleared locally, but failed to clear Supabase.', 'error')
+                            })
+                          }
+                          showToast('All customer records cleared.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
             />
           )}
 
-          {/* Travel Desk Daily Motivation & Agenda Footer */}
-          <footer className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <div className="bg-gradient-to-r from-slate-800 via-slate-700 to-slate-600 px-4 py-2.5 text-[11px] text-white">
-              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-                <span className="shrink-0 font-bold tracking-wide text-slate-100">
-                  GO WITH US TRAVEL DESK
-                </span>
-                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                    <Compass className="h-3 w-3" />
-                    {dailyAgenda.category}
-                  </span>
-                  <span className="text-slate-200">
-                    “{dailyAgenda.quote}”
-                  </span>
-                </div>
-              </div>
-            </div>
-          </footer>
+          {/* Travel Desk Daily Motivation & Agenda Footer removed */}
         </main>
       </div>
+
+      {/* Two-Step Double Confirmation Delete Modal */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    {deleteConfirm.title}
+                  </h2>
+                  <p className="text-[11px] font-semibold text-red-600">
+                    Step {deleteConfirm.step} of 2 — Double Confirmation
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteConfirm(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-800">
+              {deleteConfirm.description}
+            </div>
+
+            {deleteConfirm.step === 1 ? (
+              <>
+                <p className="mt-3 text-xs text-slate-600">
+                  This action cannot be undone. Click <strong>Continue</strong> to proceed to final verification.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirm(null)}
+                    className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirm((prev) => (prev ? { ...prev, step: 2 } : null))
+                    }
+                    className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                  >
+                    Continue to Step 2 →
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mt-3 text-xs text-slate-600">
+                  Type <strong className="font-mono text-red-700">DELETE</strong> below to confirm permanent deletion:
+                </p>
+                <input
+                  type="text"
+                  autoFocus
+                  value={deleteConfirm.confirmText}
+                  onChange={(e) =>
+                    setDeleteConfirm((prev) =>
+                      prev ? { ...prev, confirmText: e.target.value } : null
+                    )
+                  }
+                  placeholder="Type DELETE"
+                  className="mt-2 w-full rounded-lg border border-red-300 px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-red-500"
+                />
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirm(null)}
+                    className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleteConfirm.confirmText.trim().toUpperCase() !== 'DELETE'}
+                    onClick={() => {
+                      const fn = deleteConfirm.onConfirm
+                      setDeleteConfirm(null)
+                      fn?.()
+                    }}
+                    className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-bold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Confirm Permanent Delete
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Company Profile & User Management Modal */}
+      {isProfileModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-slate-700" />
+                <h2 className="text-sm font-extrabold text-slate-900">Profile &amp; Team Access</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsProfileModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 flex gap-2 border-b border-slate-100 pb-2">
+              <button
+                type="button"
+                onClick={() => setProfileModalTab('company')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  profileModalTab === 'company'
+                    ? 'bg-[#2474E5] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Company Profile
+              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileModalTab('user')
+                    setNewUserFeedback(null)
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    profileModalTab === 'user'
+                      ? 'bg-[#2474E5] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  + Add User
+                </button>
+              )}
+            </div>
+
+            {profileModalTab === 'company' ? (
+              <>
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <img
+                      src={profileDraft.logoUrl || '/gowithus-logo.png'}
+                      alt="Preview"
+                      className="h-12 w-12 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-slate-900">
+                        {profileDraft.companyName || 'Company Name'}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        Profile badge: {profileDraft.shortName || profileDraft.companyName || 'Company'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Company Name
+                    <input
+                      type="text"
+                      value={profileDraft.companyName}
+                      onChange={(e) =>
+                        setProfileDraft((prev) => ({ ...prev, companyName: e.target.value }))
+                      }
+                      placeholder="Enter company name"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500"
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Profile Short Name
+                    <input
+                      type="text"
+                      value={profileDraft.shortName}
+                      onChange={(e) =>
+                        setProfileDraft((prev) => ({ ...prev, shortName: e.target.value }))
+                      }
+                      placeholder="Short label shown in top bar"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500"
+                    />
+                  </label>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700">Company Logo</span>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                        <UploadCloud className="h-3.5 w-3.5" />
+                        <span>Upload Logo</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0]
+                            if (!file) return
+                            const reader = new FileReader()
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                setProfileDraft((prev) => ({ ...prev, logoUrl: reader.result }))
+                              }
+                            }
+                            reader.readAsDataURL(file)
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setProfileDraft(DEFAULT_COMPANY_PROFILE)}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        Reset Default
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsProfileModalOpen(false)}
+                    className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleaned = {
+                        companyName: (profileDraft.companyName || '').trim() || DEFAULT_COMPANY_PROFILE.companyName,
+                        shortName: (profileDraft.shortName || '').trim() || DEFAULT_COMPANY_PROFILE.shortName,
+                        logoUrl: profileDraft.logoUrl || DEFAULT_COMPANY_PROFILE.logoUrl,
+                      }
+                      setCompanyProfile(cleaned)
+                      localStorage.setItem(COMPANY_PROFILE_KEY, JSON.stringify(cleaned))
+                      document.title = `${cleaned.companyName} — Travel Operations`
+                      setIsProfileModalOpen(false)
+                      showToast('Company profile updated!', 'success')
+                    }}
+                    className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                  >
+                    Save Profile
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setNewUserFeedback(null)
+                  setIsCreatingUser(true)
+                  try {
+                    await createTeamUser(newUserForm)
+                    setNewUserFeedback({
+                      type: 'success',
+                      text: `User "${newUserForm.userName.trim() || newUserForm.email.trim()}" (${newUserForm.email.trim()}) added!`,
+                    })
+                    setNewUserForm({ userName: '', email: '', password: '', role: 'staff' })
+                  } catch (err) {
+                    setNewUserFeedback({
+                      type: 'error',
+                      text: err?.message || 'Failed to add user.',
+                    })
+                  } finally {
+                    setIsCreatingUser(false)
+                  }
+                }}
+                className="space-y-3.5"
+              >
+                <label className="block text-xs font-semibold text-slate-700">
+                  User Name
+                  <input
+                    type="text"
+                    required
+                    value={newUserForm.userName}
+                    onChange={(e) =>
+                      setNewUserForm((prev) => ({ ...prev, userName: e.target.value }))
+                    }
+                    placeholder="e.g. Arun Kumar"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Email ID
+                  <input
+                    type="email"
+                    required
+                    value={newUserForm.email}
+                    onChange={(e) =>
+                      setNewUserForm((prev) => ({ ...prev, email: e.target.value }))
+                    }
+                    placeholder="e.g. staff@company.com"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Password
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newUserForm.password}
+                    onChange={(e) =>
+                      setNewUserForm((prev) => ({ ...prev, password: e.target.value }))
+                    }
+                    placeholder="Minimum 6 characters"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  User Permission Role
+                  <select
+                    value={newUserForm.role}
+                    onChange={(e) =>
+                      setNewUserForm((prev) => ({ ...prev, role: e.target.value }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                  >
+                    <option value="staff">Staff (Cannot Delete Records)</option>
+                    <option value="super_admin">Super Admin (Full Access + Delete)</option>
+                  </select>
+                </label>
+
+                {newUserFeedback && (
+                  <p
+                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                      newUserFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {newUserFeedback.text}
+                  </p>
+                )}
+
+                <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsProfileModalOpen(false)}
+                    className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isCreatingUser}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8] disabled:opacity-60"
+                  >
+                    {isCreatingUser && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{isCreatingUser ? 'Adding...' : 'Add User'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Compact Mobile Bottom Navigation Bar */}
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 backdrop-blur-xs lg:hidden">
@@ -1902,7 +3240,7 @@ function PassportDashboard({ userId }) {
           type="button"
           onClick={() => setActiveTab('dashboard')}
           className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
-            activeTab === 'dashboard' ? 'text-blue-600' : 'text-slate-500'
+            activeTab === 'dashboard' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <LayoutDashboard className="h-4 w-4" />
@@ -1912,7 +3250,7 @@ function PassportDashboard({ userId }) {
           type="button"
           onClick={() => setActiveTab('customers')}
           className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
-            activeTab === 'customers' || activeTab === 'upload' ? 'text-blue-600' : 'text-slate-500'
+            activeTab === 'customers' || activeTab === 'upload' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <Database className="h-4 w-4" />
@@ -1925,11 +3263,11 @@ function PassportDashboard({ userId }) {
             setActiveTab('plan')
           }}
           className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
-            activeTab === 'plan' || activeTab === 'travel' ? 'text-blue-600' : 'text-slate-500'
+            activeTab === 'plan' || activeTab === 'travel' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <CalendarDays className="h-4 w-4" />
-          <span>Travel</span>
+          <span>Air Ticket</span>
         </button>
         <button
           type="button"
@@ -1939,7 +3277,7 @@ function PassportDashboard({ userId }) {
             setActiveTab('visa')
           }}
           className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
-            activeTab === 'visa' || activeTab === 'visa_stage' ? 'text-blue-600' : 'text-slate-500'
+            activeTab === 'visa' || activeTab === 'visa_stage' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <FileBadge2 className="h-4 w-4" />
@@ -2012,5 +3350,12 @@ export default function App() {
     return <LoginScreen onSignIn={handleSignIn} error={authError} />
   }
 
-  return <PassportDashboard key={session.user.id} userId={session.user.id} />
+  return (
+    <PassportDashboard
+      key={session.user.id}
+      userId={session.user.id}
+      userEmail={session.user.email || ''}
+      userRole={session.user.user_metadata?.role || ''}
+    />
+  )
 }

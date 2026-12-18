@@ -58,6 +58,7 @@ export default function ExpiringDetailsSection({
       if (filterMode === 'within6m' && !isWithin6m) continue
       if (filterMode === 'within1y' && !isWithin1y) continue
       if (filterMode === 'thisMonth' && !isThisMonth) continue
+      if (filterMode === 'expired' && !isExpired) continue
       if (filterMode === 'alerts' && !isExpired && !isWithin6m) continue
 
       if (searchQuery.trim()) {
@@ -127,9 +128,6 @@ export default function ExpiringDetailsSection({
               <h2 className="text-lg font-bold text-slate-900">
                 Expiring Passport Details ({items.length})
               </h2>
-              <p className="text-xs text-slate-500">
-                Sorted by earliest expiry date • {currentMonthName} {currentYear}
-              </p>
             </div>
           </div>
 
@@ -153,6 +151,17 @@ export default function ExpiringDetailsSection({
           <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1">
             <button
               type="button"
+              onClick={() => setFilterMode('thisMonth')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                filterMode === 'thisMonth'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              This Month
+            </button>
+            <button
+              type="button"
               onClick={() => setFilterMode('within6m')}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 filterMode === 'within6m'
@@ -160,7 +169,7 @@ export default function ExpiringDetailsSection({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Within 6 Months
+              Within 6 Month
             </button>
             <button
               type="button"
@@ -171,29 +180,18 @@ export default function ExpiringDetailsSection({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Within 1 Year
+              Within 1 Yr
             </button>
             <button
               type="button"
-              onClick={() => setFilterMode('thisMonth')}
+              onClick={() => setFilterMode('expired')}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                filterMode === 'thisMonth'
+                filterMode === 'expired'
                   ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {currentMonthName} {currentYear}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterMode('alerts')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                filterMode === 'alerts'
-                  ? 'bg-slate-900 text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Expired &amp; ≤ 6 Months
+              Expired
             </button>
           </div>
 

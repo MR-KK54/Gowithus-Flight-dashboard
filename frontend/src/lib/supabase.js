@@ -52,6 +52,30 @@ export const supabase = isSupabaseConfigured
     })
   : null
 
+export async function createTeamUser({ userName, email, password, role = 'staff' }) {
+  if (!isSupabaseConfigured) {
+    throw new Error('Supabase authentication is not configured.')
+  }
+  const tempClient = createClient(supabaseUrl, supabaseKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  })
+  const { data, error } = await tempClient.auth.signUp({
+    email: email.trim(),
+    password,
+    options: {
+      data: {
+        full_name: (userName || '').trim(),
+        role: role === 'super_admin' ? 'super_admin' : 'staff',
+      },
+    },
+  })
+  if (error) throw error
+  return data
+}
+
 export async function apiFetch(input, init = {}) {
   if (!supabase) {
     throw new Error('Supabase authentication is not configured.')
@@ -69,6 +93,29 @@ export async function apiFetch(input, init = {}) {
 }
 
 const TABLE = 'passport_records'
+
+function encodePassportMedia(photo, passportPreview) {
+  const p = photo || ''
+  const doc = passportPreview || ''
+  if (!doc) return p
+  return JSON.stringify({ __gwu_media: true, photo: p, passport: doc })
+}
+
+function decodePassportMedia(raw) {
+  if (!raw || typeof raw !== 'string') return { photo: '', passport: '' }
+  if (raw.startsWith('{"__gwu_media":')) {
+    try {
+      const parsed = JSON.parse(raw)
+      return {
+        photo: parsed.photo || '',
+        passport: parsed.passport || '',
+      }
+    } catch {
+      return { photo: raw, passport: '' }
+    }
+  }
+  return { photo: raw, passport: '' }
+}
 
 /**
  * Convert a frontend passenger record (camelCase family metadata)
@@ -90,7 +137,7 @@ export function toDbRow(record) {
     phone_number: record.phone_number || '',
     email_address: record.email_address || '',
     address: record.address || '',
-    passport_photo: record.passport_photo || '',
+    passport_photo: encodePassportMedia(record.passport_photo, record.passport_preview),
     family_head_id: record.familyHeadId || '',
     family_head_name: record.familyHeadName || '',
     family_role: record.familyRole || '',
@@ -103,6 +150,7 @@ export function toDbRow(record) {
  * Convert a `public.passport_records` row into the frontend record shape.
  */
 export function fromDbRow(row) {
+  const media = decodePassportMedia(row.passport_photo)
   return {
     id: row.id,
     title: row.title || '',
@@ -118,7 +166,8 @@ export function fromDbRow(row) {
     phone_number: row.phone_number || '',
     email_address: row.email_address || '',
     address: row.address || '',
-    passport_photo: row.passport_photo || '',
+    passport_photo: media.photo,
+    passport_preview: media.passport,
     familyHeadId: row.family_head_id || '',
     familyHeadName: row.family_head_name || '',
     familyRole: row.family_role || '',
@@ -148,6 +197,26 @@ export async function upsertPassportRecord(record) {
   return fromDbRow(data)
 }
 
+export async function uploadPassportMedia(dataUrl, recordId, kind = 'passport') {
+  if (!supabase || !dataUrl || !dataUrl.startsWith('data:')) return dataUrl || ''
+  try {
+    const res = await fetch(dataUrl)
+    const blob = await res.blob()
+    const ext = (blob.type.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '') || 'jpg'
+    const path = `${recordId}/${kind}-${Date.now()}.${ext}`
+    const { error } = await supabase.storage
+      .from('passport-media')
+      .upload(path, blob, { upsert: true, contentType: blob.type || 'image/jpeg' })
+    if (error) return dataUrl
+    const { data: signed } = await supabase.storage
+      .from('passport-media')
+      .createSignedUrl(path, 60 * 60 * 24 * 365)
+    return signed?.signedUrl || dataUrl
+  } catch {
+    return dataUrl
+  }
+}
+
 export async function updatePassportRecord(id, patch) {
   if (!supabase) return null
   const dbPatch = {}
@@ -175,6 +244,9 @@ export async function updatePassportRecord(id, patch) {
   for (const [k, v] of Object.entries(patch)) {
     const col = keyMap[k]
     if (col) dbPatch[col] = v ?? (col === 'family_matched' ? false : '')
+  }
+  if (patch.passport_preview !== undefined || patch.passport_photo !== undefined) {
+    dbPatch.passport_photo = encodePassportMedia(patch.passport_photo, patch.passport_preview)
   }
   const { data, error } = await supabase
     .from(TABLE)

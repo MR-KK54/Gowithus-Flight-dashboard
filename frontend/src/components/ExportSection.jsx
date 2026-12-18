@@ -1,15 +1,17 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Edit3,
   FileBadge2,
   FileSpreadsheet,
   FileText,
   Filter,
   Plane,
+  Plus,
   Search,
   Trash2,
   UploadCloud,
@@ -17,6 +19,9 @@ import {
   Users,
   X,
 } from 'lucide-react'
+
+const HEAD_ROLES = new Set(['Head', 'Grandfather', 'Grandmother', 'Father', 'Mother'])
+const MEMBER_ROLES = new Set(['Member', 'Son', 'Daughter', 'Spouse', 'Daughter / Spouse'])
 
 export const MAIN_FIELD_LABELS = [
   ['title', 'Title'],
@@ -105,11 +110,28 @@ function getCustomerVisaHistory(rec, visaRecords = []) {
   })
 }
 
+function isRenderableImage(url) {
+  if (!url || typeof url !== 'string') return false
+  return /^data:image\/|^https?:\/\/|^blob:|\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(url)
+}
+
+function triggerFileDownload(url, filename) {
+  if (!url) return
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename || 'download'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+}
+
 function RecordCard({
   rec,
   index,
   isChild = false,
+  defaultShowDetails = false,
   memberCount = 0,
+  familyRecords = [],
   isExpanded = true,
   onToggleExpand,
   travelHistory = [],
@@ -120,14 +142,34 @@ function RecordCard({
   onCopyOne,
   onEditRecord,
   onDeleteRecord,
+  onAttachPassportMedia,
 }) {
-  const [showDetails, setShowDetails] = useState(false)
+  const [showDetails, setShowDetails] = useState(Boolean(defaultShowDetails))
   const [showHistory, setShowHistory] = useState(false)
   const [showVisaHistory, setShowVisaHistory] = useState(false)
   const [visaSearch, setVisaSearch] = useState('')
   const [historySearch, setHistorySearch] = useState('')
   const [historyDateIso, setHistoryDateIso] = useState('')
   const [historySort, setHistorySort] = useState('date_desc') // 'date_desc' | 'date_asc' | 'route_asc' | 'issue_asc'
+  const [previewModal, setPreviewModal] = useState(null)
+
+  const personPhotoUrl = rec.passport_photo || rec.photo_url || ''
+  const passportPreviewUrl = rec.passport_preview || ''
+  const passportFileName =
+    rec.passport_doc_name ||
+    (passportPreviewUrl.startsWith('data:application/pdf')
+      ? `${rec.first_name || 'customer'}-passport.pdf`
+      : `${rec.first_name || 'customer'}-passport.jpg`)
+  const familyPassportFiles = (familyRecords || [])
+    .map((m) => ({
+      name:
+        m.passport_doc_name ||
+        `${[m.first_name, m.last_name].filter(Boolean).join('_') || 'member'}-passport.${
+          (m.passport_preview || '').startsWith('data:application/pdf') ? 'pdf' : 'jpg'
+        }`,
+      url: m.passport_preview || '',
+    }))
+    .filter((f) => Boolean(f.url))
 
   const historyDateStr = isoToDdmmyyyy(historyDateIso)
 
@@ -231,36 +273,20 @@ function RecordCard({
             ) : (
               <FileText className="h-3.5 w-3.5 shrink-0 text-blue-600" />
             )}
-            {rec.passport_photo && (
-              <img
-                src={rec.passport_photo}
-                alt={fullName || 'Passport photo'}
-                className="h-7 w-6 shrink-0 rounded border border-slate-200 object-cover"
-              />
-            )}
             <span className="text-xs font-bold text-slate-900">
               #{index + 1} {fullName || 'Unnamed'}
             </span>
-            {(rec.familyRole === 'Head' || (!isChild && memberCount > 0)) && (
+            {rec.familyRole && !isChild && (
               <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
-                Head{memberCount > 0 ? ` (${memberCount})` : ''}
+                Family Head{memberCount > 0 ? ` (${memberCount})` : ''}
               </span>
             )}
-            {rec.familyRole === 'Member' && (
+            {rec.familyRole && isChild && (
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                  rec.familyMatched
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
+                className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800"
                 title={rec.familyMatchReason || ''}
               >
                 Member
-              </span>
-            )}
-            {!rec.familyRole && memberCount === 0 && (
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                Standalone
               </span>
             )}
             {rec.company_name && (
@@ -269,24 +295,54 @@ function RecordCard({
               </span>
             )}
           </div>
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
-            <span>
-              <strong className="font-semibold text-slate-800">
-                {rec.passport_number || '—'}
-              </strong>
-            </span>
-            <span>DOB: {rec.date_of_birth || '—'}</span>
-            <span>Exp: {rec.expiry_date || '—'}</span>
-            <span>{rec.nationality || '—'}</span>
-          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setShowHistory((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            onClick={() => {
+              setShowDetails((v) => {
+                if (v) {
+                  setShowHistory(false)
+                  setShowVisaHistory(false)
+                }
+                return !v
+              })
+            }}
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+          >
+            {showDetails ? 'Hide' : 'View'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onEditRecord(rec)}
+            className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-blue-600"
+            title="Edit record"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+          </button>
+          {onDeleteRecord && (
+            <button
+              type="button"
+              onClick={() => onDeleteRecord(rec.id)}
+              className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-red-600"
+              title="Remove record"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {showDetails && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setShowHistory((v) => !v)
+              setShowVisaHistory(false)
+            }}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
               showHistory
                 ? 'border-blue-300 bg-blue-50 text-blue-700'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
@@ -298,8 +354,11 @@ function RecordCard({
           </button>
           <button
             type="button"
-            onClick={() => setShowVisaHistory((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            onClick={() => {
+              setShowVisaHistory((v) => !v)
+              setShowHistory(false)
+            }}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
               showVisaHistory
                 ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
@@ -309,51 +368,10 @@ function RecordCard({
             <FileBadge2 className="h-3 w-3" />
             <span>Visa ({visaHistory.length})</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowDetails((v) => !v)}
-            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
-          >
-            {showDetails ? 'Hide' : 'Details'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onCopyOne(rec, index)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-            title="Copy Passenger Details"
-          >
-            {copiedId === rec.id ? (
-              <>
-                <Check className="h-3 w-3 text-emerald-600" />
-                <span className="text-emerald-700">Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3 w-3" />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onEditRecord(rec)}
-            className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-blue-600"
-            title="Edit record"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onDeleteRecord(rec.id)}
-            className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-red-600"
-            title="Remove record"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
         </div>
-      </div>
+      )}
 
-      {showHistory && (
+      {showDetails && showHistory && (
         <div className="mt-2.5 rounded-lg border border-blue-100 bg-blue-50/40 p-2.5 text-[11px]">
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="font-bold text-blue-900">
@@ -475,7 +493,7 @@ function RecordCard({
         </div>
       )}
 
-      {showVisaHistory && (
+      {showDetails && showVisaHistory && (
         <div className="mt-2.5 rounded-lg border border-indigo-100 bg-indigo-50/40 p-2.5 text-[11px]">
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="font-bold text-indigo-900">
@@ -513,11 +531,11 @@ function RecordCard({
             <div className="space-y-1.5">
               {filteredVisaHistory.map((v) => {
                 const badgeTone =
-                  v.status === 'Approved' || v.status === 'Document ready to collect'
+                  v.status === 'Approved' || v.status === 'Ready for Collection' || v.status === 'Document ready to collect'
                     ? 'bg-emerald-100 text-emerald-800'
                     : v.status === 'Rejected'
                       ? 'bg-red-100 text-red-700'
-                      : v.status === 'In review' || v.status === 'In applied' || v.status === 'In progress'
+                      : v.status === 'In Review' || v.status === 'Submitted' || v.status === 'Processing in Embassy' || v.status === 'In review' || v.status === 'In applied' || v.status === 'In progress'
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-blue-100 text-blue-800'
                 return (
@@ -562,8 +580,8 @@ function RecordCard({
         </div>
       )}
 
-      {showDetails && (
-        <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-slate-200/70 pt-2 text-[11px] sm:grid-cols-5">
+      {showDetails && !showHistory && !showVisaHistory && (
+        <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 pt-1 text-[11px] sm:grid-cols-5">
           {MAIN_FIELD_LABELS.map(([key, label]) => (
             <div key={key}>
               <dt className="text-slate-400">{label}</dt>
@@ -598,6 +616,170 @@ function RecordCard({
           </div>
         </dl>
       )}
+
+      {showDetails && (
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
+          {personPhotoUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                const fname = rec.photo_name || `${rec.first_name || 'customer'}-photo.png`
+                setPreviewModal({
+                  url: personPhotoUrl,
+                  title: `${fullName || 'Customer'} — Person Photo`,
+                  filename: fname,
+                })
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2474E5] hover:bg-blue-50"
+              title="Preview & Download Person Photo"
+            >
+              <Download className="h-3 w-3" />
+              <span>Person Photo</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewModal({
+                kind: 'passport',
+                url: passportPreviewUrl,
+                title: `${fullName || 'Customer'} — Passport`,
+                filename: passportFileName,
+              })
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2474E5] hover:bg-blue-50"
+            title="Preview & Download Passport"
+          >
+            <Download className="h-3 w-3" />
+            <span>Passport</span>
+          </button>
+          {!isChild && familyPassportFiles.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                familyPassportFiles.forEach((f, i) => {
+                  setTimeout(() => {
+                    triggerFileDownload(f.url, f.name)
+                  }, i * 180)
+                })
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+              title="Download All Family Passports"
+            >
+              <Download className="h-3 w-3" />
+              <span>Family Passports ({familyPassportFiles.length})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onCopyOne(rec, index)}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            title="Copy Passenger Details"
+          >
+            {copiedId === rec.id ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-600" />
+                <span className="text-emerald-700">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {previewModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          onClick={() => setPreviewModal(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h4 className="text-sm font-bold text-slate-900">{previewModal.title}</h4>
+              <div className="flex items-center gap-2">
+                {previewModal.kind === 'passport' && onAttachPassportMedia && (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <UploadCloud className="h-3.5 w-3.5" />
+                    <span>{previewModal.url ? 'Change' : 'Upload Passport'}</span>
+                    <input
+                      type="file"
+                      accept="*/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        if (!file) return
+                        const reader = new FileReader()
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            onAttachPassportMedia(rec.id, reader.result)
+                            setPreviewModal((m) => (m ? { ...m, url: reader.result } : m))
+                          }
+                        }
+                        reader.readAsDataURL(file)
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                )}
+                {previewModal.url && (
+                  <a
+                    href={previewModal.url}
+                    download={previewModal.filename}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewModal(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-xl bg-slate-50 p-3">
+              {!previewModal.url ? (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  <FileText className="mx-auto mb-2 h-10 w-10 text-slate-400" />
+                  <p className="font-semibold text-slate-700">No passport document attached yet</p>
+                  <p className="mt-1 text-slate-400">
+                    Click &ldquo;Upload Passport&rdquo; above to attach and preview it here.
+                  </p>
+                </div>
+              ) : isRenderableImage(previewModal.url) ? (
+                <img
+                  src={previewModal.url}
+                  alt={previewModal.title}
+                  className="max-h-[65vh] rounded-lg object-contain shadow-sm"
+                />
+              ) : previewModal.url.startsWith('data:application/pdf') ? (
+                <iframe
+                  src={previewModal.url}
+                  title={previewModal.title}
+                  className="h-[65vh] w-full rounded-lg border border-slate-200 bg-white"
+                />
+              ) : (
+                <div className="py-10 text-center text-xs text-slate-600">
+                  <FileText className="mx-auto mb-2 h-10 w-10 text-[#2474E5]" />
+                  <p className="font-semibold">{previewModal.filename}</p>
+                  <p className="mt-1 text-slate-400">
+                    Click Download above to save this document.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -617,11 +799,15 @@ export default function ExportSection({
   onClearAll,
   onViewTravel,
   onViewVisa,
+  onAttachPassportMedia,
+  onAddFamilyMember,
 }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL') // ALL | Head | Member | Standalone
   const [nationalityFilter, setNationalityFilter] = useState('ALL')
   const [collapsedHeads, setCollapsedHeads] = useState({})
+  const [expandedCustomerId, setExpandedCustomerId] = useState(null)
+  const [nameSortDir, setNameSortDir] = useState(null) // null | 'asc' | 'desc'
 
   const hasRecords = Array.isArray(records) && records.length > 0
 
@@ -636,9 +822,10 @@ export default function ExportSection({
   const filteredRecords = useMemo(() => {
     return (records || []).filter((rec) => {
       if (!matchesSearch(rec, searchQuery)) return false
-      if (roleFilter === 'Head' && rec.familyRole !== 'Head') return false
-      if (roleFilter === 'Member' && rec.familyRole !== 'Member') return false
-      if (roleFilter === 'Standalone' && (rec.familyRole === 'Head' || rec.familyRole === 'Member')) {
+      const isAttached = Boolean(rec.familyHeadId && rec.familyHeadId !== rec.id)
+      if (roleFilter === 'Head' && (isAttached || !HEAD_ROLES.has(rec.familyRole))) return false
+      if (roleFilter === 'Member' && !isAttached && !MEMBER_ROLES.has(rec.familyRole)) return false
+      if (roleFilter === 'Standalone' && (isAttached || rec.familyRole)) {
         return false
       }
       if (nationalityFilter !== 'ALL' && rec.nationality !== nationalityFilter) {
@@ -648,19 +835,37 @@ export default function ExportSection({
     })
   }, [records, searchQuery, roleFilter, nationalityFilter])
 
-  // Build tree structure: Family Head nodes with nested Members, plus standalone nodes
+  // Build multi-level parental tree: Grandfather -> Father -> Son / Daughter / Spouse
   const treeNodes = useMemo(() => {
     const byId = new Map((records || []).map((r, idx) => [r.id, { rec: r, idx }]))
-    const childrenByHead = new Map()
+    const childrenByParent = new Map()
     const matchedIds = new Set(filteredRecords.map((r) => r.id))
 
     for (const r of records || []) {
-      if (r.familyRole === 'Member' && r.familyHeadId && byId.has(r.familyHeadId)) {
-        if (!childrenByHead.has(r.familyHeadId)) {
-          childrenByHead.set(r.familyHeadId, [])
+      const parentId = r.familyHeadId
+      if (parentId && parentId !== r.id && byId.has(parentId)) {
+        if (!childrenByParent.has(parentId)) {
+          childrenByParent.set(parentId, [])
         }
-        childrenByHead.get(r.familyHeadId).push(r)
+        childrenByParent.get(parentId).push(r)
       }
+    }
+
+    const collectVisibleBranch = (nodeRec, depth, visited) => {
+      if (visited.has(nodeRec.id)) return []
+      visited.add(nodeRec.id)
+      const kids = childrenByParent.get(nodeRec.id) || []
+      const childRows = []
+      for (const k of kids) {
+        childRows.push(...collectVisibleBranch(k, depth + 1, visited))
+      }
+      if (!matchedIds.has(nodeRec.id) && childRows.length === 0) {
+        return []
+      }
+      return [
+        { rec: nodeRec, idx: byId.get(nodeRec.id).idx, depth },
+        ...childRows,
+      ]
     }
 
     const nodes = []
@@ -670,35 +875,28 @@ export default function ExportSection({
       const rec = records[idx]
       if (visited.has(rec.id)) continue
 
-      const isAttachedMember =
-        rec.familyRole === 'Member' && rec.familyHeadId && byId.has(rec.familyHeadId)
-      if (isAttachedMember) continue
+      const isAttachedChild =
+        rec.familyHeadId && rec.familyHeadId !== rec.id && byId.has(rec.familyHeadId)
+      if (isAttachedChild) continue
 
-      const allMembers = childrenByHead.get(rec.id) || []
-      const visibleMembers = allMembers.filter((m) => matchedIds.has(m.id))
-      const headMatches = matchedIds.has(rec.id)
-
-      if (headMatches || visibleMembers.length > 0) {
+      const branchRows = collectVisibleBranch(rec, 0, visited)
+      if (branchRows.length > 0) {
         nodes.push({
           head: rec,
           headIndex: idx,
-          members: visibleMembers.map((m) => ({
-            rec: m,
-            idx: byId.get(m.id).idx,
-          })),
+          branchRows,
         })
       }
-
-      visited.add(rec.id)
-      for (const m of allMembers) visited.add(m.id)
     }
 
     return nodes
   }, [records, filteredRecords])
 
   const stats = useMemo(() => {
-    const heads = (records || []).filter((r) => r.familyRole === 'Head').length
-    const members = (records || []).filter((r) => r.familyRole === 'Member').length
+    const heads = (records || []).filter((r) => HEAD_ROLES.has(r.familyRole)).length
+    const members = (records || []).filter(
+      (r) => MEMBER_ROLES.has(r.familyRole) || (r.familyHeadId && r.familyHeadId !== r.id)
+    ).length
     return { heads, members }
   }, [records])
 
@@ -718,11 +916,8 @@ export default function ExportSection({
           </div>
           <div>
             <h2 className="text-lg font-bold text-slate-900">
-              Customer Data ({records.length})
+              Customers
             </h2>
-            <p className="text-xs text-slate-500">
-              Family tree view • {stats.heads} Family Head(s) • {stats.members} Member(s) • Excel (.xlsx) export
-            </p>
           </div>
         </div>
 
@@ -781,48 +976,19 @@ export default function ExportSection({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <select
-                value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="ALL">All Roles</option>
-                <option value="Head">Family Heads</option>
-                <option value="Member">Family Members</option>
-                <option value="Standalone">Standalone</option>
-              </select>
-            </div>
-
-            <select
-              value={nationalityFilter}
-              onChange={(e) => setNationalityFilter(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+          {isFiltered && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('')
+                setRoleFilter('ALL')
+                setNationalityFilter('ALL')
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
-              <option value="ALL">All Nationalities</option>
-              {nationalities.map((nat) => (
-                <option key={nat} value={nat}>
-                  {nat}
-                </option>
-              ))}
-            </select>
-
-            {isFiltered && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('')
-                  setRoleFilter('ALL')
-                  setNationalityFilter('ALL')
-                }}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
-              >
-                Reset Filters
-              </button>
-            )}
-          </div>
+              Reset Filters
+            </button>
+          )}
         </div>
       )}
 
@@ -830,7 +996,7 @@ export default function ExportSection({
         <div className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-10 text-center">
           <FileText className="mb-2.5 h-8 w-8 text-slate-300" />
           <p className="text-sm font-semibold text-slate-700">
-            No customer data yet
+            No customers yet
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Upload a passport above, click{' '}
@@ -850,55 +1016,195 @@ export default function ExportSection({
           </p>
         </div>
       ) : (
-        <div className="mt-5 space-y-4">
-          {treeNodes.map(({ head, headIndex, members }) => {
-            const isExpanded = !collapsedHeads[head.id]
-            return (
-              <div key={head.id} className="space-y-2.5">
-                <RecordCard
-                  rec={head}
-                  index={headIndex}
-                  memberCount={members.length}
-                  isExpanded={isExpanded}
-                  onToggleExpand={() => toggleHead(head.id)}
-                  travelHistory={getCustomerTravelHistory(head, travelEvents)}
-                  visaHistory={getCustomerVisaHistory(head, visaRecords)}
-                  onViewTravel={onViewTravel}
-                  onViewVisa={onViewVisa}
-                  copiedId={copiedId}
-                  onCopyOne={onCopyOne}
-                  onEditRecord={onEditRecord}
-                  onDeleteRecord={onDeleteRecord}
-                />
+        <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-[#F7F8FA] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNameSortDir((prev) =>
+                        prev === null ? 'asc' : prev === 'asc' ? 'desc' : null
+                      )
+                    }
+                    className="inline-flex items-center gap-1 font-semibold uppercase text-slate-500 hover:text-slate-800"
+                  >
+                    <span>NAME</span>
+                    <span className="text-[10px]">
+                      {nameSortDir === 'asc' ? '▲' : nameSortDir === 'desc' ? '▼' : '↕'}
+                    </span>
+                  </button>
+                </th>
+                <th className="border-l border-slate-200 px-4 py-2.5">COMPANY NAME</th>
+                <th className="px-4 py-2.5">EMAIL</th>
+                <th className="px-4 py-2.5">PHONE</th>
+                <th className="px-4 py-2.5 text-right">ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(() => {
+                const flatRows = []
+                for (const { branchRows } of treeNodes) {
+                  for (const row of branchRows) {
+                    flatRows.push({
+                      rec: row.rec,
+                      idx: row.idx,
+                      isMember: row.depth > 0,
+                      depth: row.depth,
+                    })
+                  }
+                }
+                const sortedRows =
+                  nameSortDir === null
+                    ? flatRows
+                    : [...flatRows].sort((a, b) => {
+                        const na = [a.rec.title, a.rec.first_name, a.rec.last_name]
+                          .filter(Boolean)
+                          .join(' ')
+                          .toLowerCase()
+                        const nb = [b.rec.title, b.rec.first_name, b.rec.last_name]
+                          .filter(Boolean)
+                          .join(' ')
+                          .toLowerCase()
+                        return nameSortDir === 'asc'
+                          ? na.localeCompare(nb)
+                          : nb.localeCompare(na)
+                      })
 
-                {members.length > 0 && isExpanded && (
-                  <div className="ml-4 space-y-2.5 border-l-2 border-blue-200 pl-4 sm:ml-6 sm:pl-6">
-                    {members.map(({ rec: memberRec, idx: memberIdx }) => (
-                      <div key={memberRec.id} className="relative">
-                        <span
-                          aria-hidden="true"
-                          className="absolute -left-4 top-6 h-0.5 w-4 bg-blue-200 sm:-left-6 sm:w-6"
-                        />
-                        <RecordCard
-                          rec={memberRec}
-                          index={memberIdx}
-                          isChild
-                          travelHistory={getCustomerTravelHistory(memberRec, travelEvents)}
-                          visaHistory={getCustomerVisaHistory(memberRec, visaRecords)}
-                          onViewTravel={onViewTravel}
-                          onViewVisa={onViewVisa}
-                          copiedId={copiedId}
-                          onCopyOne={onCopyOne}
-                          onEditRecord={onEditRecord}
-                          onDeleteRecord={onDeleteRecord}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )
-          })}
+                return sortedRows.map(({ rec, idx, isMember, depth = 0 }) => {
+                  const fullName =
+                    [rec.title, rec.first_name, rec.last_name].filter(Boolean).join(' ') ||
+                    'Unnamed Passenger'
+                  const isRowOpen = expandedCustomerId === rec.id
+                  return (
+                    <Fragment key={rec.id}>
+                      <tr className="transition hover:bg-slate-50/80">
+                        <td className="px-4 py-3">
+                          <div
+                            className="flex flex-wrap items-center gap-2"
+                            style={{ paddingLeft: `${depth * 20}px` }}
+                          >
+                            {depth > 0 && (
+                              <span className="font-mono text-xs text-slate-400">└─</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedCustomerId((curr) => (curr === rec.id ? null : rec.id))
+                              }
+                              className="text-left font-medium text-[#2474E5] hover:underline"
+                            >
+                              {fullName}
+                            </button>
+                            {rec.familyRole && (
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  depth === 0
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {depth === 0 ? 'Family Head' : 'Member'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {rec.company_name || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {rec.email_address || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {rec.phone_number || '—'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {onAddFamilyMember && (depth === 0 || HEAD_ROLES.has(rec.familyRole)) && (
+                              <button
+                                type="button"
+                                onClick={() => onAddFamilyMember(rec)}
+                                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#2474E5] hover:bg-blue-100"
+                                title="Add Family Member under this Family Head"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>Add</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedCustomerId((curr) => (curr === rec.id ? null : rec.id))
+                              }
+                              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                            >
+                              {isRowOpen ? 'Hide' : 'View'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onEditRecord(rec)}
+                              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-blue-600"
+                              title="Edit record"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            {onDeleteRecord && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteRecord(rec.id)}
+                                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-red-600"
+                                title="Remove record"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {isRowOpen && (
+                        <tr>
+                          <td colSpan={5} className="bg-slate-50/70 px-4 py-3">
+                            <RecordCard
+                              rec={rec}
+                              index={idx}
+                              isChild={isMember}
+                              familyRecords={(() => {
+                                if (isMember) return []
+                                const branchIds = new Set([rec.id])
+                                let added = true
+                                while (added) {
+                                  added = false
+                                  for (const r of records || []) {
+                                    if (!branchIds.has(r.id) && r.familyHeadId && branchIds.has(r.familyHeadId)) {
+                                      branchIds.add(r.id)
+                                      added = true
+                                    }
+                                  }
+                                }
+                                return (records || []).filter((r) => branchIds.has(r.id))
+                              })()}
+                              defaultShowDetails
+                              isExpanded
+                              travelHistory={getCustomerTravelHistory(rec, travelEvents)}
+                              visaHistory={getCustomerVisaHistory(rec, visaRecords)}
+                              onViewTravel={onViewTravel}
+                              onViewVisa={onViewVisa}
+                              copiedId={copiedId}
+                              onCopyOne={onCopyOne}
+                              onEditRecord={onEditRecord}
+                              onDeleteRecord={onDeleteRecord}
+                              onAttachPassportMedia={onAttachPassportMedia}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )
+                })
+              })()}
+            </tbody>
+          </table>
         </div>
       )}
     </section>

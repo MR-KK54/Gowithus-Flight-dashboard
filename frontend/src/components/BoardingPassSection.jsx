@@ -2,18 +2,17 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeft, MapPin, Pencil, Search, Ticket, X } from 'lucide-react'
 
 export const BOARDING_PASS_STAGES = [
-  'Pending',
   'Web Check-in Open',
-  'Boarding Pass Issued',
-  'Sent to Customer',
-  'Completed',
+  'Initiated',
+  'Completed & Sent to WhatsApp / Email',
 ]
 
 export const BOARDING_STAGE_STYLE = {
   Pending: 'bg-slate-100 text-slate-700 border-slate-200',
   'Web Check-in Open': 'bg-amber-100 text-amber-800 border-amber-200',
-  'Boarding Pass Issued': 'bg-blue-100 text-blue-800 border-blue-200',
-  'Sent to Customer': 'bg-indigo-100 text-indigo-800 border-indigo-200',
+  Initiated: 'bg-blue-100 text-blue-800 border-blue-200',
+  'Completed & Sent to WhatsApp / Email': 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  'Boarding Pass Issued': 'bg-emerald-100 text-emerald-800 border-emerald-300',
   Completed: 'bg-emerald-100 text-emerald-800 border-emerald-200',
 }
 
@@ -89,7 +88,7 @@ export default function BoardingPassSection({
           hoursLeft,
           within48h: hoursLeft >= 0 && hoursLeft <= 48,
           ts: outTs,
-          stage: boardingStages[key] || 'Pending',
+          stage: boardingStages[key] || (hoursLeft <= 48 ? 'Web Check-in Open' : 'Pending'),
         })
       }
 
@@ -117,12 +116,12 @@ export default function BoardingPassSection({
             hoursLeft,
             within48h: hoursLeft >= 0 && hoursLeft <= 48,
             ts: retTs,
-            stage: boardingStages[key] || 'Pending',
+            stage: boardingStages[key] || (hoursLeft <= 48 ? 'Web Check-in Open' : 'Pending'),
           })
         }
       }
     }
-    return items.sort((a, b) => a.ts - b.ts)
+    return items.filter((item) => item.hoursLeft >= 0).sort((a, b) => a.ts - b.ts)
   }, [travelEvents, boardingStages])
 
   const within48hCount = useMemo(
