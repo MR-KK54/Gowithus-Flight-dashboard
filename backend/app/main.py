@@ -49,10 +49,14 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origin_regex=r"^https://.*\.onrender\.com$",
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+DEFAULT_SUPABASE_URL = "https://veyiistgxpjwbjgxgyzg.supabase.co"
+DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal"
 
 
 async def require_authenticated_user(
@@ -62,8 +66,8 @@ async def require_authenticated_user(
         raise HTTPException(status_code=401, detail="Authentication required.")
 
     access_token = authorization.removeprefix("Bearer ").strip()
-    supabase_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-    supabase_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    supabase_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip() or DEFAULT_SUPABASE_PUBLISHABLE_KEY
     if not access_token:
         raise HTTPException(status_code=401, detail="Authentication required.")
     if not supabase_url or not supabase_key:
@@ -817,8 +821,8 @@ def serve_frontend() -> HTMLResponse:
         raise HTTPException(status_code=503, detail="Frontend build is not available.")
 
     config = json.dumps({
-        "supabaseUrl": os.getenv("SUPABASE_URL", "").strip(),
-        "supabasePublishableKey": os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip(),
+        "supabaseUrl": os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL,
+        "supabasePublishableKey": os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip() or DEFAULT_SUPABASE_PUBLISHABLE_KEY,
     }).replace("</", "<\\/")
     page = frontend_index.read_text(encoding="utf-8")
     bootstrap = f"<script>window.__GOWITHUS_CONFIG__={config};</script>"

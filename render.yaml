@@ -10,4 +10,8 @@ services:
       - key: SUPABASE_URL
         value: https://veyiistgxpjwbjgxgyzg.supabase.co
       - key: SUPABASE_PUBLISHABLE_KEY
-        sync: false
+        value: sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: PYTHONUNBUFFERED
+        value: "1"
