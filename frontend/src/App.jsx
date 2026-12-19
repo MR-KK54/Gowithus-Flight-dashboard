@@ -22,6 +22,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Ticket,
   UploadCloud,
   User,
   X,
@@ -48,6 +49,7 @@ import {
   deletePassportRecord,
   deleteTravelEvent,
   deleteVisaRecord,
+  fetchPassportRecordMedia,
   fetchPassportRecords,
   fetchTravelEvents,
   fetchVisaRecords,
@@ -315,7 +317,7 @@ const VALID_TABS = new Set([
   'flight_report',
 ])
 
-function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
+function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '' }) {
   const isSuperAdmin =
     SUPER_ADMIN_EMAILS.includes((userEmail || '').trim().toLowerCase()) ||
     userRole === 'super_admin'
@@ -358,6 +360,7 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
+  const [duplicatePrompt, setDuplicatePrompt] = useState(null)
 
   const requestDeleteConfirmation = (title, description, onConfirm) => {
     if (!isSuperAdmin) return
@@ -389,7 +392,15 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
   }, [])
   const [profileModalTab, setProfileModalTab] = useState('company')
   const [profileDraft, setProfileDraft] = useState(DEFAULT_COMPANY_PROFILE)
-  const [newUserForm, setNewUserForm] = useState({ userName: '', email: '', password: '', role: 'staff' })
+  const [newUserForm, setNewUserForm] = useState({
+    userName: '',
+    email: '',
+    givenName: '',
+    surname: '',
+    contactNo: '',
+    password: '',
+    role: 'staff',
+  })
   const [isCreatingUser, setIsCreatingUser] = useState(false)
   const [newUserFeedback, setNewUserFeedback] = useState(null)
   const [dailyAgendaIndex, setDailyAgendaIndex] = useState(() => getDailyAgendaIndex())
@@ -450,9 +461,16 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
 
   useEffect(() => {
     try {
+      const compactRecords = confirmedRecords.map((r) => ({
+        ...r,
+        passport_photo:
+          r.passport_photo && !r.passport_photo.startsWith('data:') ? r.passport_photo : '',
+        passport_preview:
+          r.passport_preview && !r.passport_preview.startsWith('data:') ? r.passport_preview : '',
+      }))
       localStorage.setItem(
         getUserStorageKey(userId, STORAGE_KEY),
-        JSON.stringify(confirmedRecords)
+        JSON.stringify(compactRecords)
       )
     } catch {
       // Ignore storage quota errors
@@ -1045,6 +1063,200 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
     )
   }
 
+  const findDuplicatePassport = (payload, records) => {
+    const pp = (payload.passport_number || '').trim().toUpperCase()
+    const fn = (payload.first_name || '').trim().toUpperCase()
+    const ln = (payload.last_name || '').trim().toUpperCase()
+    const dob = (payload.date_of_birth || '').trim()
+
+    return (records || []).find((r) => {
+      const rPp = (r.passport_number || '').trim().toUpperCase()
+      if (pp && rPp && pp === rPp) return true
+      const rFn = (r.first_name || '').trim().toUpperCase()
+      const rLn = (r.last_name || '').trim().toUpperCase()
+      const rDob = (r.date_of_birth || '').trim()
+      return Boolean(fn && ln && dob && fn === rFn && ln === rLn && dob === rDob)
+    })
+  }
+
+  const commitConfirmedRecord = (payload, remaining, replaceOldId = null) => {
+    const baseRecords = replaceOldId
+      ? confirmedRecords.filter((r) => r.id !== replaceOldId)
+      : confirmedRecords
+    if (replaceOldId && isSupabaseConfigured) {
+      deletePassportRecord(replaceOldId).catch((err) => {
+        console.error('Failed to delete old duplicate record from Supabase:', err)
+      })
+    }
+
+    const newId = makeId()
+    let recordToSave = {
+      id: newId,
+      ...payload,
+      company_name: (payload.company_name || '').trim(),
+    }
+
+    if (familyMode && familyHead) {
+      const patronymicMatch = autoMatchFamilyInRecords(payload, baseRecords)
+      const chosenParent =
+        patronymicMatch &&
+        (patronymicMatch.parent.first_name || '').trim().toUpperCase() ===
+          (payload.last_name || '').trim().toUpperCase()
+          ? patronymicMatch.parent
+          : baseRecords.find((r) => r.id === familyHead.id) || familyHead
+      const matchInfo = checkFamilyMatch(payload, chosenParent)
+      const relation = inferParentalRelation(payload, chosenParent, baseRecords)
+      recordToSave = {
+        ...recordToSave,
+        familyHeadId: chosenParent.id,
+        familyHeadName: `${chosenParent.first_name} ${chosenParent.last_name}`.trim(),
+        familyRole: relation,
+        familyMatchReason:
+          patronymicMatch && chosenParent.id === patronymicMatch.parent.id
+            ? patronymicMatch.reason
+            : matchInfo?.reason || '',
+        familyMatched: Boolean(matchInfo?.matched),
+      }
+      const parentHasParent = Boolean(
+        chosenParent.familyHeadId &&
+          chosenParent.familyHeadId !== chosenParent.id &&
+          baseRecords.some((r) => r.id === chosenParent.familyHeadId)
+      )
+      const grandParentId = parentHasParent ? chosenParent.familyHeadId : null
+      const updatedParentRole = inferRootRole(chosenParent, false)
+
+      setConfirmedRecords(() => [
+        ...baseRecords.map((r) => {
+          if (r.id === chosenParent.id && (!r.familyRole || r.familyRole === 'Head' || r.familyRole === 'Member')) {
+            return { ...r, familyRole: updatedParentRole }
+          }
+          if (grandParentId && r.id === grandParentId) {
+            return { ...r, familyRole: inferRootRole(r, true) }
+          }
+          return r
+        }),
+        recordToSave,
+      ])
+      if (isSupabaseConfigured) {
+        upsertPassportRecord(recordToSave).catch((err) => {
+          console.error('Failed to save family member to Supabase:', err)
+          showToast('Saved locally, but failed to sync to Supabase.', 'error')
+        })
+        if (!chosenParent.familyRole || chosenParent.familyRole === 'Head' || chosenParent.familyRole === 'Member') {
+          updatePassportRecord(chosenParent.id, { familyRole: updatedParentRole }).catch(() => {})
+        }
+        if (grandParentId) {
+          const gp = baseRecords.find((r) => r.id === grandParentId)
+          if (gp) {
+            updatePassportRecord(grandParentId, { familyRole: inferRootRole(gp, true) }).catch(() => {})
+          }
+        }
+      }
+      showToast(
+        replaceOldId
+          ? `Replaced old passport & linked under ${chosenParent.first_name} ${chosenParent.last_name}.`
+          : matchInfo?.matched
+            ? `Linked under ${chosenParent.first_name} ${chosenParent.last_name} as ${relation}.`
+            : 'Passenger stored under family group.'
+      )
+    } else {
+      const autoMatch = autoMatchFamilyInRecords(payload, baseRecords)
+      if (autoMatch) {
+        const parent = autoMatch.parent
+        const parentHasParent = Boolean(
+          parent.familyHeadId &&
+            parent.familyHeadId !== parent.id &&
+            baseRecords.some((r) => r.id === parent.familyHeadId)
+        )
+        const updatedParentRole =
+          !parent.familyRole || parent.familyRole === 'Head' || parent.familyRole === 'Member'
+            ? inferRootRole(parent, false)
+            : parent.familyRole
+
+        recordToSave = {
+          ...recordToSave,
+          familyHeadId: parent.id,
+          familyHeadName: `${parent.first_name} ${parent.last_name}`.trim(),
+          familyRole: autoMatch.relation,
+          familyMatchReason: autoMatch.reason,
+          familyMatched: true,
+        }
+
+        const grandParentId = parentHasParent ? parent.familyHeadId : null
+
+        setConfirmedRecords(() => [
+          ...baseRecords.map((r) => {
+            if (r.id === parent.id && r.familyRole !== updatedParentRole) {
+              return { ...r, familyRole: updatedParentRole }
+            }
+            if (grandParentId && r.id === grandParentId) {
+              const gpRole = inferRootRole(r, true)
+              if (r.familyRole !== gpRole) return { ...r, familyRole: gpRole }
+            }
+            return r
+          }),
+          recordToSave,
+        ])
+        if (isSupabaseConfigured) {
+          upsertPassportRecord(recordToSave).catch((err) => {
+            console.error('Failed to save record to Supabase:', err)
+            showToast('Saved locally, but failed to sync to Supabase.', 'error')
+          })
+          if (parent.familyRole !== updatedParentRole) {
+            updatePassportRecord(parent.id, { familyRole: updatedParentRole }).catch(() => {})
+          }
+          if (grandParentId) {
+            const gp = baseRecords.find((r) => r.id === grandParentId)
+            if (gp) {
+              updatePassportRecord(grandParentId, { familyRole: inferRootRole(gp, true) }).catch(() => {})
+            }
+          }
+        }
+        showToast(
+          replaceOldId
+            ? `Old passport deleted & replaced under ${parent.first_name} ${parent.last_name}.`
+            : `Auto-linked to ${parent.first_name} ${parent.last_name} as ${autoMatch.relation}.`
+        )
+      } else {
+        recordToSave = {
+          ...recordToSave,
+          familyHeadId: newId,
+          familyHeadName: `${payload.first_name} ${payload.last_name}`.trim(),
+          familyRole: familyMode ? inferRootRole(payload, false) : '',
+        }
+        setConfirmedRecords(() => [...baseRecords, recordToSave])
+        if (isSupabaseConfigured) {
+          upsertPassportRecord(recordToSave).catch((err) => {
+            console.error('Failed to save record to Supabase:', err)
+            showToast('Saved locally, but failed to sync to Supabase.', 'error')
+          })
+        }
+        if (familyMode) {
+          setFamilyHead({
+            id: newId,
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+            date_of_birth: payload.date_of_birth,
+            title: payload.title,
+          })
+          showToast('Family Head saved! Now upload family member passport(s).')
+        } else if (remaining.length === 0) {
+          setFamilyPromptRecord({
+            id: newId,
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+          })
+          showToast(replaceOldId ? 'Old passport deleted & new passport saved!' : 'Passenger record saved!')
+        } else {
+          showToast(replaceOldId ? 'Old passport deleted & new passport saved.' : 'Passenger record confirmed and added to Stored Data.')
+        }
+      }
+    }
+
+    setQueue(remaining)
+    setActiveId(remaining.length > 0 ? remaining[0].id : null)
+  }
+
   const handleConfirm = async () => {
     if (!activeItem) return
     let passportPreview =
@@ -1076,15 +1288,30 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
 
     if (activeItem.editingRecordId) {
       const targetId = activeItem.editingRecordId
+      const editedPayload = { ...payload }
+      if (editedPayload.familyRole === 'Head') {
+        editedPayload.familyHeadId = targetId
+        editedPayload.familyHeadName = [editedPayload.first_name, editedPayload.last_name]
+          .filter(Boolean)
+          .join(' ')
+          .trim()
+        editedPayload.familyMatched = true
+      } else if (editedPayload.familyRole) {
+        editedPayload.familyMatched = true
+      } else {
+        editedPayload.familyHeadId = targetId
+        editedPayload.familyHeadName = ''
+        editedPayload.familyMatched = false
+      }
       setConfirmedRecords((prev) =>
         prev.map((rec) =>
           rec.id === targetId
-            ? { ...rec, ...payload }
+            ? { ...rec, ...editedPayload }
             : rec
         )
       )
       if (isSupabaseConfigured) {
-        updatePassportRecord(targetId, payload).catch((err) => {
+        updatePassportRecord(targetId, editedPayload).catch((err) => {
           console.error('Failed to update record in Supabase:', err)
           showToast('Saved locally, but failed to sync update to Supabase.', 'error')
         })
@@ -1095,171 +1322,17 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
       return
     }
 
-    const newId = makeId()
-    let recordToSave = {
-      id: newId,
-      ...payload,
-      company_name: (payload.company_name || '').trim(),
+    const existingDup = findDuplicatePassport(payload, confirmedRecords)
+    if (existingDup) {
+      setDuplicatePrompt({
+        existing: existingDup,
+        payload,
+        remaining,
+      })
+      return
     }
 
-    if (familyMode && familyHead) {
-      const patronymicMatch = autoMatchFamilyInRecords(payload, confirmedRecords)
-      const chosenParent =
-        patronymicMatch &&
-        (patronymicMatch.parent.first_name || '').trim().toUpperCase() ===
-          (payload.last_name || '').trim().toUpperCase()
-          ? patronymicMatch.parent
-          : confirmedRecords.find((r) => r.id === familyHead.id) || familyHead
-      const matchInfo = checkFamilyMatch(payload, chosenParent)
-      const relation = inferParentalRelation(payload, chosenParent, confirmedRecords)
-      recordToSave = {
-        ...recordToSave,
-        familyHeadId: chosenParent.id,
-        familyHeadName: `${chosenParent.first_name} ${chosenParent.last_name}`.trim(),
-        familyRole: relation,
-        familyMatchReason:
-          patronymicMatch && chosenParent.id === patronymicMatch.parent.id
-            ? patronymicMatch.reason
-            : matchInfo?.reason || '',
-        familyMatched: Boolean(matchInfo?.matched),
-      }
-      const parentHasParent = Boolean(
-        chosenParent.familyHeadId &&
-          chosenParent.familyHeadId !== chosenParent.id &&
-          confirmedRecords.some((r) => r.id === chosenParent.familyHeadId)
-      )
-      const grandParentId = parentHasParent ? chosenParent.familyHeadId : null
-      const updatedParentRole = inferRootRole(chosenParent, false)
-
-      setConfirmedRecords((prev) => [
-        ...prev.map((r) => {
-          if (r.id === chosenParent.id && (!r.familyRole || r.familyRole === 'Head' || r.familyRole === 'Member')) {
-            return { ...r, familyRole: updatedParentRole }
-          }
-          if (grandParentId && r.id === grandParentId) {
-            return { ...r, familyRole: inferRootRole(r, true) }
-          }
-          return r
-        }),
-        recordToSave,
-      ])
-      if (isSupabaseConfigured) {
-        upsertPassportRecord(recordToSave).catch((err) => {
-          console.error('Failed to save family member to Supabase:', err)
-          showToast('Saved locally, but failed to sync to Supabase.', 'error')
-        })
-        if (!chosenParent.familyRole || chosenParent.familyRole === 'Head' || chosenParent.familyRole === 'Member') {
-          updatePassportRecord(chosenParent.id, { familyRole: updatedParentRole }).catch(() => {})
-        }
-        if (grandParentId) {
-          const gp = confirmedRecords.find((r) => r.id === grandParentId)
-          if (gp) {
-            updatePassportRecord(grandParentId, { familyRole: inferRootRole(gp, true) }).catch(() => {})
-          }
-        }
-      }
-      showToast(
-        matchInfo?.matched
-          ? `Linked under ${chosenParent.first_name} ${chosenParent.last_name} as ${relation}.`
-          : 'Passenger stored under family group.'
-      )
-    } else {
-      const autoMatch = autoMatchFamilyInRecords(payload, confirmedRecords)
-      if (autoMatch) {
-        const parent = autoMatch.parent
-        const parentHasParent = Boolean(
-          parent.familyHeadId &&
-            parent.familyHeadId !== parent.id &&
-            confirmedRecords.some((r) => r.id === parent.familyHeadId)
-        )
-        const updatedParentRole =
-          !parent.familyRole || parent.familyRole === 'Head' || parent.familyRole === 'Member'
-            ? parentHasParent
-              ? inferRootRole(parent, false)
-              : inferRootRole(parent, false)
-            : parent.familyRole
-
-        recordToSave = {
-          ...recordToSave,
-          familyHeadId: parent.id,
-          familyHeadName: `${parent.first_name} ${parent.last_name}`.trim(),
-          familyRole: autoMatch.relation,
-          familyMatchReason: autoMatch.reason,
-          familyMatched: true,
-        }
-
-        // If parent itself has a grandparent, promote grandparent to Grandfather/Grandmother
-        const grandParentId = parentHasParent ? parent.familyHeadId : null
-
-        setConfirmedRecords((prev) => [
-          ...prev.map((r) => {
-            if (r.id === parent.id && r.familyRole !== updatedParentRole) {
-              return { ...r, familyRole: updatedParentRole }
-            }
-            if (grandParentId && r.id === grandParentId) {
-              const gpRole = inferRootRole(r, true)
-              if (r.familyRole !== gpRole) return { ...r, familyRole: gpRole }
-            }
-            return r
-          }),
-          recordToSave,
-        ])
-        if (isSupabaseConfigured) {
-          upsertPassportRecord(recordToSave).catch((err) => {
-            console.error('Failed to save record to Supabase:', err)
-            showToast('Saved locally, but failed to sync to Supabase.', 'error')
-          })
-          if (parent.familyRole !== updatedParentRole) {
-            updatePassportRecord(parent.id, { familyRole: updatedParentRole }).catch(() => {})
-          }
-          if (grandParentId) {
-            const gp = confirmedRecords.find((r) => r.id === grandParentId)
-            if (gp) {
-              updatePassportRecord(grandParentId, { familyRole: inferRootRole(gp, true) }).catch(() => {})
-            }
-          }
-        }
-        showToast(`Auto-linked to ${parent.first_name} ${parent.last_name} as ${autoMatch.relation}.`)
-      } else {
-        // First/standalone passenger: mark as potential Family Head and ask Add Family Members or Skip
-        recordToSave = {
-          ...recordToSave,
-          familyHeadId: newId,
-          familyHeadName: `${payload.first_name} ${payload.last_name}`.trim(),
-          familyRole: familyMode ? inferRootRole(payload, false) : '',
-        }
-        setConfirmedRecords((prev) => [...prev, recordToSave])
-        if (isSupabaseConfigured) {
-          upsertPassportRecord(recordToSave).catch((err) => {
-            console.error('Failed to save record to Supabase:', err)
-            showToast('Saved locally, but failed to sync to Supabase.', 'error')
-          })
-        }
-        if (familyMode) {
-          setFamilyHead({
-            id: newId,
-            first_name: payload.first_name,
-            last_name: payload.last_name,
-            date_of_birth: payload.date_of_birth,
-            title: payload.title,
-          })
-          showToast('Family Head saved! Now upload family member passport(s).')
-        } else if (remaining.length === 0) {
-          setFamilyPromptRecord({
-            id: newId,
-            first_name: payload.first_name,
-            last_name: payload.last_name,
-          })
-          showToast('Passenger record saved!')
-        } else {
-          showToast('Passenger record confirmed and added to Stored Data.')
-        }
-      }
-    }
-
-    // Advance to next queued passport if any
-    setQueue(remaining)
-    setActiveId(remaining.length > 0 ? remaining[0].id : null)
+    commitConfirmedRecord(payload, remaining, null)
   }
 
   const handleCloseScanner = () => {
@@ -1293,6 +1366,9 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
         email_address: rec.email_address || '',
         address: rec.address || '',
         passport_photo: rec.passport_photo || '',
+        familyRole: rec.familyRole || '',
+        familyHeadId: rec.familyHeadId || '',
+        familyHeadName: rec.familyHeadName || '',
       },
       fieldStatus: {},
       warnings: [],
@@ -1307,6 +1383,27 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
     setActiveId(editId)
     setActiveTab('upload')
     window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (!rec.passport_preview && !rec.passport_photo && isSupabaseConfigured) {
+      fetchPassportRecordMedia(rec.id)
+        .then((media) => {
+          if (!media.passport_preview && !media.passport_photo) return
+          setQueue((prev) =>
+            prev.map((it) =>
+              it.id === editId
+                ? {
+                    ...it,
+                    previewUrl: it.previewUrl || media.passport_preview || media.passport_photo || '',
+                    fields: {
+                      ...it.fields,
+                      passport_photo: it.fields.passport_photo || media.passport_photo || '',
+                    },
+                  }
+                : it
+            )
+          )
+        })
+        .catch(() => {})
+    }
   }
 
   const handleCopyOne = async (rec, idx) => {
@@ -1807,7 +1904,7 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
                   type="button"
                   onClick={() => {
                     setInitialViewingTravel(null)
-                    setActiveTab('plan')
+                    setActiveTab('travel')
                     setMobileMenuOpen(false)
                   }}
                   className="flex flex-1 items-center gap-2.5 text-left"
@@ -1833,6 +1930,22 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('boarding_pass')
+                  setMobileMenuOpen(false)
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                  activeTab === 'boarding_pass'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
+                }`}
+              >
+                <Ticket className="h-4 w-4 shrink-0" />
+                <span>Boarding Pass</span>
+              </button>
 
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
@@ -1944,19 +2057,20 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab('customers')
+                    setActiveTab('upload')
                     setMobileMenuOpen(false)
                   }}
-                  className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-slate-600 hover:bg-slate-100"
+                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
+                  title="Pending Customers (Uploaded passports waiting confirmation)"
                 >
-                  <span>Cust.</span>
-                  <span className="font-bold text-slate-900">{confirmedRecords.length}</span>
+                  <span>P.Cust</span>
+                  <span className="font-bold text-amber-600">{queue.length}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setInitialViewingTravel(null)
-                    setActiveTab('plan')
+                    setActiveTab('travel')
                     setMobileMenuOpen(false)
                   }}
                   className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-slate-600 hover:bg-slate-100"
@@ -2133,6 +2247,7 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
               visaRecords={visaRecords}
               boardingStages={boardingStages}
               companyProfile={companyProfile}
+              userName={userName || (userEmail ? userEmail.split('@')[0] : 'User')}
               onNavigate={(tab) => setActiveTab(tab)}
               onViewExpiring={(mode) => {
                 setExpiringFilter(mode || 'within6m')
@@ -2413,7 +2528,7 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
               onSaveCustomer={(newRec) => {
                 setConfirmedRecords((prev) => [newRec, ...prev])
                 if (isSupabaseConfigured) {
-                  upsertPassportRecords([newRec]).catch((err) => {
+                  upsertPassportRecord(newRec).catch((err) => {
                     console.error('Failed to save customer to Supabase:', err)
                     showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
                   })
@@ -2729,6 +2844,7 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
           <ScanPassportModal
             activeItem={activeItem}
             countries={countries}
+            allRecords={confirmedRecords}
             isProcessing={isProcessing}
             familyHead={familyMode ? familyHead : null}
             familyMatch={
@@ -2778,22 +2894,51 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
                 setVisaStatusFilter('ALL')
                 setActiveTab('visa')
               }}
-              onAttachPassportMedia={(recId, dataUrl) => {
+              onAttachPassportMedia={async (recId, dataUrl, kind = 'passport', fileName = '') => {
                 setConfirmedRecords((prev) =>
-                  prev.map((r) =>
-                    r.id === recId ? { ...r, passport_preview: dataUrl } : r
-                  )
-                )
-                const target = confirmedRecords.find((r) => r.id === recId)
-                if (isSupabaseConfigured && target) {
-                  updatePassportRecord(recId, {
-                    passport_photo: target.passport_photo || '',
-                    passport_preview: dataUrl,
-                  }).catch((err) => {
-                    console.error('Failed to save passport preview to Supabase:', err)
+                  prev.map((r) => {
+                    if (r.id !== recId) return r
+                    return kind === 'photo'
+                      ? { ...r, passport_photo: dataUrl, ...(fileName ? { photo_name: fileName } : {}) }
+                      : { ...r, passport_preview: dataUrl, ...(fileName ? { passport_doc_name: fileName } : {}) }
                   })
+                )
+                if (isSupabaseConfigured) {
+                  try {
+                    const patch =
+                      kind === 'photo'
+                        ? { passport_photo: dataUrl }
+                        : { passport_preview: dataUrl }
+                    await updatePassportRecord(recId, patch)
+                    showToast(
+                      kind === 'photo'
+                        ? 'Person photo saved to database.'
+                        : 'Passport document saved to database.'
+                    )
+                  } catch (err) {
+                    console.error('Failed to save media to Supabase:', err)
+                    showToast('Saved locally, but failed to save to database.', 'error')
+                  }
+                } else {
+                  showToast(kind === 'photo' ? 'Person photo saved.' : 'Passport document attached.')
                 }
-                showToast('Passport document attached.')
+              }}
+              onLoadRecordMedia={async (recId) => {
+                const media = await fetchPassportRecordMedia(recId)
+                if (media.passport_photo || media.passport_preview) {
+                  setConfirmedRecords((prev) =>
+                    prev.map((r) =>
+                      r.id === recId
+                        ? {
+                            ...r,
+                            passport_photo: r.passport_photo || media.passport_photo,
+                            passport_preview: r.passport_preview || media.passport_preview,
+                          }
+                        : r
+                    )
+                  )
+                }
+                return media
               }}
               onAddFamilyMember={(headRec) => {
                 setFamilyMode(true)
@@ -2963,6 +3108,92 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
         </div>
       )}
 
+      {/* Duplicate Passport Reminder Modal */}
+      {duplicatePrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Duplicate Passport Found
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  This customer/passport already exists in Customers. Choose whether to keep the old passport or delete it and save the new one.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDuplicatePrompt(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 space-y-2 text-xs">
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+                <p className="font-bold text-amber-900">Existing (Old) Passport</p>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {[duplicatePrompt.existing.title, duplicatePrompt.existing.first_name, duplicatePrompt.existing.last_name]
+                    .filter(Boolean)
+                    .join(' ')}{' '}
+                  • {duplicatePrompt.existing.passport_number || 'No PP'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  DOB: {duplicatePrompt.existing.date_of_birth || '—'} • Exp:{' '}
+                  {duplicatePrompt.existing.expiry_date || '—'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-2.5">
+                <p className="font-bold text-blue-900">New Passport to Save</p>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {[duplicatePrompt.payload.title, duplicatePrompt.payload.first_name, duplicatePrompt.payload.last_name]
+                    .filter(Boolean)
+                    .join(' ')}{' '}
+                  • {duplicatePrompt.payload.passport_number || 'No PP'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  DOB: {duplicatePrompt.payload.date_of_birth || '—'} • Exp:{' '}
+                  {duplicatePrompt.payload.expiry_date || '—'}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDuplicatePrompt(null)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { payload, remaining } = duplicatePrompt
+                  setDuplicatePrompt(null)
+                  commitConfirmedRecord(payload, remaining, null)
+                }}
+                className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2474E5] hover:bg-blue-100"
+              >
+                Keep Both
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { existing, payload, remaining } = duplicatePrompt
+                  setDuplicatePrompt(null)
+                  commitConfirmedRecord(payload, remaining, existing.id)
+                }}
+                className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+              >
+                Delete Old &amp; Save New
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Company Profile & User Management Modal */}
       {isProfileModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
@@ -3126,11 +3357,23 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
                   setIsCreatingUser(true)
                   try {
                     await createTeamUser(newUserForm)
+                    const displayFullName = [newUserForm.givenName, newUserForm.surname]
+                      .filter(Boolean)
+                      .join(' ')
+                      .trim()
                     setNewUserFeedback({
                       type: 'success',
-                      text: `User "${newUserForm.userName.trim() || newUserForm.email.trim()}" (${newUserForm.email.trim()}) added!`,
+                      text: `User "${displayFullName || newUserForm.email.trim()}" (${newUserForm.email.trim()}) added!`,
                     })
-                    setNewUserForm({ userName: '', email: '', password: '', role: 'staff' })
+                    setNewUserForm({
+                      userName: '',
+                      email: '',
+                      givenName: '',
+                      surname: '',
+                      contactNo: '',
+                      password: '',
+                      role: 'staff',
+                    })
                   } catch (err) {
                     setNewUserFeedback({
                       type: 'error',
@@ -3143,29 +3386,59 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
                 className="space-y-3.5"
               >
                 <label className="block text-xs font-semibold text-slate-700">
-                  User Name
-                  <input
-                    type="text"
-                    required
-                    value={newUserForm.userName}
-                    onChange={(e) =>
-                      setNewUserForm((prev) => ({ ...prev, userName: e.target.value }))
-                    }
-                    placeholder="e.g. Arun Kumar"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                  />
-                </label>
-
-                <label className="block text-xs font-semibold text-slate-700">
-                  Email ID
+                  User Name (Email ID)
                   <input
                     type="email"
                     required
                     value={newUserForm.email}
-                    onChange={(e) =>
-                      setNewUserForm((prev) => ({ ...prev, email: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setNewUserForm((prev) => ({ ...prev, email: val, userName: val }))
+                    }}
                     placeholder="e.g. staff@company.com"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Given Name
+                    <input
+                      type="text"
+                      required
+                      value={newUserForm.givenName}
+                      onChange={(e) =>
+                        setNewUserForm((prev) => ({ ...prev, givenName: e.target.value }))
+                      }
+                      placeholder="e.g. Arun"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Surname
+                    <input
+                      type="text"
+                      required
+                      value={newUserForm.surname}
+                      onChange={(e) =>
+                        setNewUserForm((prev) => ({ ...prev, surname: e.target.value }))
+                      }
+                      placeholder="e.g. Kumar"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                </div>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Contact No
+                  <input
+                    type="tel"
+                    required
+                    value={newUserForm.contactNo}
+                    onChange={(e) =>
+                      setNewUserForm((prev) => ({ ...prev, contactNo: e.target.value }))
+                    }
+                    placeholder="e.g. +91 98765 43210"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
                   />
                 </label>
@@ -3260,7 +3533,7 @@ function PassportDashboard({ userId, userEmail = '', userRole = '' }) {
           type="button"
           onClick={() => {
             setInitialViewingTravel(null)
-            setActiveTab('plan')
+            setActiveTab('travel')
           }}
           className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
             activeTab === 'plan' || activeTab === 'travel' ? 'text-slate-900' : 'text-slate-500'
@@ -3355,6 +3628,11 @@ export default function App() {
       key={session.user.id}
       userId={session.user.id}
       userEmail={session.user.email || ''}
+      userName={
+        session.user.user_metadata?.full_name ||
+        session.user.user_metadata?.name ||
+        (session.user.email ? session.user.email.split('@')[0] : 'User')
+      }
       userRole={session.user.user_metadata?.role || ''}
     />
   )

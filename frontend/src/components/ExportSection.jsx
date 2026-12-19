@@ -21,7 +21,33 @@ import {
 } from 'lucide-react'
 
 const HEAD_ROLES = new Set(['Head', 'Grandfather', 'Grandmother', 'Father', 'Mother'])
-const MEMBER_ROLES = new Set(['Member', 'Son', 'Daughter', 'Spouse', 'Daughter / Spouse'])
+const MEMBER_ROLES = new Set(['Member', 'Son', 'Daughter', 'Spouse', 'Husband', 'Daughter / Spouse'])
+
+function parseDobMs(dob) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((dob || '').trim())
+  if (!m) return null
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+  return Number.isNaN(d.getTime()) ? null : d.getTime()
+}
+
+function getMemberRelationLabel(rec, allRecords = []) {
+  const rawRole = (rec?.familyRole || '').trim()
+  if (rawRole && !['Member', 'Head', 'Daughter / Spouse'].includes(rawRole)) {
+    return rawRole
+  }
+  const female = ['MS', 'MRS', 'MISS'].includes((rec?.title || '').trim().toUpperCase())
+  const parent = allRecords.find((r) => r.id === rec?.familyHeadId)
+  const mDob = parseDobMs(rec?.date_of_birth)
+  const pDob = parseDobMs(parent?.date_of_birth)
+  if (mDob !== null && pDob !== null) {
+    const ageDiffYears = (mDob - pDob) / (1000 * 60 * 60 * 24 * 365.25) // positive => member is younger
+    if (ageDiffYears >= 15) return female ? 'Daughter' : 'Son'
+    if (ageDiffYears <= -15) return female ? 'Mother' : 'Father'
+    return female ? 'Spouse' : 'Husband'
+  }
+  if (rawRole === 'Daughter / Spouse') return 'Daughter'
+  return female ? 'Daughter / Spouse' : 'Son'
+}
 
 export const MAIN_FIELD_LABELS = [
   ['title', 'Title'],
@@ -57,8 +83,6 @@ function matchesSearch(rec, query) {
     rec.date_of_birth,
     rec.issue_date,
     rec.expiry_date,
-    rec.familyHeadName,
-    rec.familyRole,
     rec.company_name,
     rec.phone_number,
     rec.email_address,
@@ -112,7 +136,13 @@ function getCustomerVisaHistory(rec, visaRecords = []) {
 
 function isRenderableImage(url) {
   if (!url || typeof url !== 'string') return false
+  if (isPdfMedia(url)) return false
   return /^data:image\/|^https?:\/\/|^blob:|\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(url)
+}
+
+function isPdfMedia(url) {
+  if (!url || typeof url !== 'string') return false
+  return url.startsWith('data:application/pdf') || /\.pdf(\?|$)/i.test(url)
 }
 
 function triggerFileDownload(url, filename) {
@@ -123,6 +153,40 @@ function triggerFileDownload(url, filename) {
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
+}
+
+function readUploadedMedia(file, compressImage = false) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Failed to read file'))
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+      if (!compressImage || !file.type?.startsWith('image/') || !dataUrl.startsWith('data:image/')) {
+        resolve(dataUrl)
+        return
+      }
+      const img = new Image()
+      img.onload = () => {
+        const maxSide = 900
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1))
+        const w = Math.max(1, Math.round(img.width * scale))
+        const h = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(dataUrl)
+          return
+        }
+        ctx.drawImage(img, 0, 0, w, h)
+        resolve(canvas.toDataURL('image/jpeg', 0.84))
+      }
+      img.onerror = () => resolve(dataUrl)
+      img.src = dataUrl
+    }
+    reader.readAsDataURL(file)
+  })
 }
 
 function RecordCard({
@@ -143,15 +207,20 @@ function RecordCard({
   onEditRecord,
   onDeleteRecord,
   onAttachPassportMedia,
+  onLoadRecordMedia,
 }) {
   const [showDetails, setShowDetails] = useState(Boolean(defaultShowDetails))
   const [showHistory, setShowHistory] = useState(false)
   const [showVisaHistory, setShowVisaHistory] = useState(false)
   const [visaSearch, setVisaSearch] = useState('')
+  const [loadingMedia, setLoadingMedia] = useState(false)
+  const [savingKind, setSavingKind] = useState(null) // null | 'photo' | 'passport'
+  const savingMedia = savingKind !== null
   const [historySearch, setHistorySearch] = useState('')
   const [historyDateIso, setHistoryDateIso] = useState('')
   const [historySort, setHistorySort] = useState('date_desc') // 'date_desc' | 'date_asc' | 'route_asc' | 'issue_asc'
   const [previewModal, setPreviewModal] = useState(null)
+  const [uploadChoiceOpen, setUploadChoiceOpen] = useState(false)
 
   const personPhotoUrl = rec.passport_photo || rec.photo_url || ''
   const passportPreviewUrl = rec.passport_preview || ''
@@ -619,33 +688,72 @@ function RecordCard({
 
       {showDetails && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
-          {personPhotoUrl && (
+          {onAttachPassportMedia && (
             <button
               type="button"
-              onClick={() => {
-                const fname = rec.photo_name || `${rec.first_name || 'customer'}-photo.png`
-                setPreviewModal({
-                  url: personPhotoUrl,
-                  title: `${fullName || 'Customer'} — Person Photo`,
-                  filename: fname,
-                })
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2474E5] hover:bg-blue-50"
-              title="Preview & Download Person Photo"
+              onClick={() => setUploadChoiceOpen(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              title="Upload Person Photo or Passport"
             >
-              <Download className="h-3 w-3" />
-              <span>Person Photo</span>
+              <UploadCloud className="h-3 w-3" />
+              <span>Upload</span>
             </button>
           )}
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
+              const fname = rec.photo_name || `${rec.first_name || 'customer'}-photo.png`
+              setPreviewModal({
+                kind: 'photo',
+                url: personPhotoUrl,
+                title: `${fullName || 'Customer'} — Person Photo`,
+                filename: fname,
+              })
+              if (!personPhotoUrl && onLoadRecordMedia) {
+                setLoadingMedia(true)
+                try {
+                  const media = await onLoadRecordMedia(rec.id)
+                  if (media?.passport_photo) {
+                    setPreviewModal((m) => (m ? { ...m, url: media.passport_photo } : m))
+                  }
+                } finally {
+                  setLoadingMedia(false)
+                }
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2474E5] hover:bg-blue-50"
+            title="Preview & Download Photo"
+          >
+            <Download className="h-3 w-3" />
+            <span>Photo</span>
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
               setPreviewModal({
                 kind: 'passport',
                 url: passportPreviewUrl,
                 title: `${fullName || 'Customer'} — Passport`,
                 filename: passportFileName,
               })
+              if (!passportPreviewUrl && onLoadRecordMedia) {
+                setLoadingMedia(true)
+                try {
+                  const media = await onLoadRecordMedia(rec.id)
+                  if (media?.passport_preview) {
+                    const resolvedName =
+                      rec.passport_doc_name ||
+                      (media.passport_preview.startsWith('data:application/pdf')
+                        ? `${rec.first_name || 'customer'}-passport.pdf`
+                        : `${rec.first_name || 'customer'}-passport.jpg`)
+                    setPreviewModal((m) =>
+                      m ? { ...m, url: media.passport_preview, filename: resolvedName } : m
+                    )
+                  }
+                } finally {
+                  setLoadingMedia(false)
+                }
+              }
             }}
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2474E5] hover:bg-blue-50"
             title="Preview & Download Passport"
@@ -653,23 +761,6 @@ function RecordCard({
             <Download className="h-3 w-3" />
             <span>Passport</span>
           </button>
-          {!isChild && familyPassportFiles.length > 1 && (
-            <button
-              type="button"
-              onClick={() => {
-                familyPassportFiles.forEach((f, i) => {
-                  setTimeout(() => {
-                    triggerFileDownload(f.url, f.name)
-                  }, i * 180)
-                })
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
-              title="Download All Family Passports"
-            >
-              <Download className="h-3 w-3" />
-              <span>Family Passports ({familyPassportFiles.length})</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => onCopyOne(rec, index)}
@@ -691,6 +782,91 @@ function RecordCard({
         </div>
       )}
 
+      {uploadChoiceOpen && onAttachPassportMedia && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => !savingMedia && setUploadChoiceOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h4 className="text-sm font-bold text-slate-900">
+                Upload for {fullName || 'Customer'}
+              </h4>
+              <button
+                type="button"
+                disabled={savingMedia}
+                onClick={() => setUploadChoiceOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-slate-500">
+              Choose whether to upload a Person Photo or a Passport document:
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center transition hover:border-blue-300 hover:bg-blue-50/60">
+                <User className="h-5 w-5 text-[#2474E5]" />
+                <span className="text-xs font-semibold text-slate-800">
+                  {savingKind === 'photo' ? 'Saving...' : personPhotoUrl ? 'Person Photo ✓' : 'Person Photo'}
+                </span>
+                <input
+                  type="file"
+                  accept="*/*"
+                  disabled={savingMedia}
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    setSavingKind('photo')
+                    try {
+                      const dataUrl = await readUploadedMedia(file, true)
+                      if (dataUrl) {
+                        await onAttachPassportMedia(rec.id, dataUrl, 'photo', file.name || '')
+                      }
+                    } finally {
+                      setSavingKind(null)
+                      e.target.value = ''
+                    }
+                  }}
+                />
+              </label>
+
+              <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center transition hover:border-blue-300 hover:bg-blue-50/60">
+                <FileText className="h-5 w-5 text-[#2474E5]" />
+                <span className="text-xs font-semibold text-slate-800">
+                  {savingKind === 'passport' ? 'Saving...' : passportPreviewUrl ? 'Passport ✓' : 'Passport'}
+                </span>
+                <input
+                  type="file"
+                  accept="*/*"
+                  disabled={savingMedia}
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    setSavingKind('passport')
+                    try {
+                      const dataUrl = await readUploadedMedia(file, false)
+                      if (dataUrl) {
+                        await onAttachPassportMedia(rec.id, dataUrl, 'passport', file.name || '')
+                        setUploadChoiceOpen(false)
+                      }
+                    } finally {
+                      setSavingKind(null)
+                      e.target.value = ''
+                    }
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
       {previewModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
@@ -703,26 +879,53 @@ function RecordCard({
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
               <h4 className="text-sm font-bold text-slate-900">{previewModal.title}</h4>
               <div className="flex items-center gap-2">
-                {previewModal.kind === 'passport' && onAttachPassportMedia && (
+                {onAttachPassportMedia && (
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                     <UploadCloud className="h-3.5 w-3.5" />
-                    <span>{previewModal.url ? 'Change' : 'Upload Passport'}</span>
+                    <span>
+                      {savingMedia
+                        ? 'Saving...'
+                        : previewModal.url
+                          ? 'Change'
+                          : previewModal.kind === 'photo'
+                            ? 'Upload Photo'
+                            : 'Upload Passport'}
+                    </span>
                     <input
                       type="file"
                       accept="*/*"
+                      disabled={savingMedia}
                       className="hidden"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0]
                         if (!file) return
-                        const reader = new FileReader()
-                        reader.onload = () => {
-                          if (typeof reader.result === 'string') {
-                            onAttachPassportMedia(rec.id, reader.result)
-                            setPreviewModal((m) => (m ? { ...m, url: reader.result } : m))
+                        setSavingMedia(true)
+                        try {
+                          const dataUrl = await readUploadedMedia(
+                            file,
+                            previewModal.kind === 'photo'
+                          )
+                          if (dataUrl) {
+                            await onAttachPassportMedia(
+                              rec.id,
+                              dataUrl,
+                              previewModal.kind || 'passport',
+                              file.name || ''
+                            )
+                            setPreviewModal((m) =>
+                              m
+                                ? {
+                                    ...m,
+                                    url: dataUrl,
+                                    filename: file.name || m.filename,
+                                  }
+                                : m
+                            )
                           }
+                        } finally {
+                          setSavingMedia(false)
+                          e.target.value = ''
                         }
-                        reader.readAsDataURL(file)
-                        e.target.value = ''
                       }}
                     />
                   </label>
@@ -747,12 +950,22 @@ function RecordCard({
               </div>
             </div>
             <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-xl bg-slate-50 p-3">
-              {!previewModal.url ? (
+              {loadingMedia ? (
+                <div className="py-12 text-center text-xs text-slate-500">
+                  Loading preview...
+                </div>
+              ) : !previewModal.url ? (
                 <div className="py-10 text-center text-xs text-slate-500">
                   <FileText className="mx-auto mb-2 h-10 w-10 text-slate-400" />
-                  <p className="font-semibold text-slate-700">No passport document attached yet</p>
+                  <p className="font-semibold text-slate-700">
+                    {previewModal.kind === 'passport'
+                      ? 'No passport document attached yet'
+                      : 'No person photo attached yet'}
+                  </p>
                   <p className="mt-1 text-slate-400">
-                    Click &ldquo;Upload Passport&rdquo; above to attach and preview it here.
+                    {previewModal.kind === 'photo'
+                      ? 'Click “Upload Photo” above to attach and preview it here.'
+                      : 'Click “Upload Passport” above to attach and preview it here.'}
                   </p>
                 </div>
               ) : isRenderableImage(previewModal.url) ? (
@@ -761,7 +974,7 @@ function RecordCard({
                   alt={previewModal.title}
                   className="max-h-[65vh] rounded-lg object-contain shadow-sm"
                 />
-              ) : previewModal.url.startsWith('data:application/pdf') ? (
+              ) : isPdfMedia(previewModal.url) ? (
                 <iframe
                   src={previewModal.url}
                   title={previewModal.title}
@@ -800,12 +1013,13 @@ export default function ExportSection({
   onViewTravel,
   onViewVisa,
   onAttachPassportMedia,
+  onLoadRecordMedia,
   onAddFamilyMember,
 }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL') // ALL | Head | Member | Standalone
   const [nationalityFilter, setNationalityFilter] = useState('ALL')
-  const [collapsedHeads, setCollapsedHeads] = useState({})
+  const [expandedFamilyHeadId, setExpandedFamilyHeadId] = useState(null)
   const [expandedCustomerId, setExpandedCustomerId] = useState(null)
   const [nameSortDir, setNameSortDir] = useState(null) // null | 'asc' | 'desc'
 
@@ -1044,17 +1258,23 @@ export default function ExportSection({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {(() => {
-                const flatRows = []
-                for (const { branchRows } of treeNodes) {
-                  for (const row of branchRows) {
-                    flatRows.push({
-                      rec: row.rec,
-                      idx: row.idx,
-                      isMember: row.depth > 0,
-                      depth: row.depth,
-                    })
-                  }
-                }
+                const flatRows = isFiltered
+                  ? filteredRecords.map((rec) => ({
+                      rec,
+                      idx: (records || []).findIndex((r) => r.id === rec.id),
+                      isMember: Boolean(rec.familyHeadId && rec.familyHeadId !== rec.id),
+                      depth: 0,
+                    }))
+                  : treeNodes.flatMap(({ head, branchRows }) =>
+                      branchRows
+                        .filter((row) => row.depth === 0 || expandedFamilyHeadId === head.id)
+                        .map((row) => ({
+                          rec: row.rec,
+                          idx: row.idx,
+                          isMember: row.depth > 0,
+                          depth: row.depth,
+                        }))
+                    )
                 const sortedRows =
                   nameSortDir === null
                     ? flatRows
@@ -1072,11 +1292,25 @@ export default function ExportSection({
                           : nb.localeCompare(na)
                       })
 
-                return sortedRows.map(({ rec, idx, isMember, depth = 0 }) => {
+                return sortedRows.map(({ rec, isMember, depth = 0 }, rowIdx) => {
                   const fullName =
                     [rec.title, rec.first_name, rec.last_name].filter(Boolean).join(' ') ||
                     'Unnamed Passenger'
                   const isRowOpen = expandedCustomerId === rec.id
+                  const isHeadExpanded = depth === 0 && expandedFamilyHeadId === rec.id
+                  const handleToggleRow = () => {
+                    if (depth === 0) {
+                      if (isHeadExpanded || isRowOpen) {
+                        setExpandedFamilyHeadId(null)
+                        setExpandedCustomerId((curr) => (curr === rec.id ? null : curr))
+                      } else {
+                        setExpandedFamilyHeadId(rec.id)
+                        setExpandedCustomerId(rec.id)
+                      }
+                    } else {
+                      setExpandedCustomerId((curr) => (curr === rec.id ? null : rec.id))
+                    }
+                  }
                   return (
                     <Fragment key={rec.id}>
                       <tr className="transition hover:bg-slate-50/80">
@@ -1090,9 +1324,7 @@ export default function ExportSection({
                             )}
                             <button
                               type="button"
-                              onClick={() =>
-                                setExpandedCustomerId((curr) => (curr === rec.id ? null : rec.id))
-                              }
+                              onClick={handleToggleRow}
                               className="text-left font-medium text-[#2474E5] hover:underline"
                             >
                               {fullName}
@@ -1105,7 +1337,9 @@ export default function ExportSection({
                                     : 'bg-emerald-100 text-emerald-800'
                                 }`}
                               >
-                                {depth === 0 ? 'Family Head' : 'Member'}
+                                {depth === 0
+                                  ? 'Family Head'
+                                  : `Member • ${getMemberRelationLabel(rec, records)}`}
                               </span>
                             )}
                           </div>
@@ -1134,12 +1368,10 @@ export default function ExportSection({
                             )}
                             <button
                               type="button"
-                              onClick={() =>
-                                setExpandedCustomerId((curr) => (curr === rec.id ? null : rec.id))
-                              }
+                              onClick={handleToggleRow}
                               className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
                             >
-                              {isRowOpen ? 'Hide' : 'View'}
+                              {isRowOpen || isHeadExpanded ? 'Hide' : 'View'}
                             </button>
                             <button
                               type="button"
@@ -1167,7 +1399,7 @@ export default function ExportSection({
                           <td colSpan={5} className="bg-slate-50/70 px-4 py-3">
                             <RecordCard
                               rec={rec}
-                              index={idx}
+                              index={rowIdx}
                               isChild={isMember}
                               familyRecords={(() => {
                                 if (isMember) return []
@@ -1195,6 +1427,7 @@ export default function ExportSection({
                               onEditRecord={onEditRecord}
                               onDeleteRecord={onDeleteRecord}
                               onAttachPassportMedia={onAttachPassportMedia}
+                              onLoadRecordMedia={onLoadRecordMedia}
                             />
                           </td>
                         </tr>

@@ -10,8 +10,7 @@ from openpyxl.utils import get_column_letter
 
 EXCEL_COLUMNS = [
     ("#", 6),
-    ("Family Role", 15),
-    ("Family Head", 24),
+    ("Family Role & Name", 30),
     ("Company Name", 22),
     ("Title", 10),
     ("First Name", 22),
@@ -58,11 +57,21 @@ def generate_passengers_xlsx(records: List[Dict[str, Any]]) -> bytes:
     # Data rows
     for idx, rec in enumerate(records, start=1):
         row_num = idx + 1
-        role = rec.get("family_role") or "Standalone"
+        role = (rec.get("family_role") or "").strip()
+        head_name = (rec.get("family_head_name") or "").strip()
+        full_name = " ".join(p for p in [rec.get("first_name"), rec.get("last_name")] if p).strip()
+        if role and role.lower() in ("head", "grandfather", "grandmother"):
+            family_label = f"{'Family Head' if role == 'Head' else role} — {head_name or full_name}"
+        elif role and head_name:
+            family_label = f"{role} of {head_name}"
+        elif role:
+            family_label = role
+        else:
+            family_label = head_name or "—"
+
         values = [
             idx,
-            role,
-            rec.get("family_head_name") or "—",
+            family_label,
             rec.get("company_name") or "",
             rec.get("title") or "",
             rec.get("first_name") or "",
@@ -77,14 +86,14 @@ def generate_passengers_xlsx(records: List[Dict[str, Any]]) -> bytes:
             rec.get("email_address") or "",
             rec.get("address") or "",
         ]
-        is_head = role == "Head"
+        is_head = role.lower() in ("head", "grandfather", "grandmother")
         for col_idx, val in enumerate(values, start=1):
             cell = ws.cell(row=row_num, column=col_idx, value=val)
             cell.border = cell_border
             cell.alignment = Alignment(horizontal="center" if col_idx == 1 else "left", vertical="center")
             if is_head:
                 cell.fill = head_fill
-                cell.font = bold_font if col_idx in (2, 5, 6) else body_font
+                cell.font = bold_font if col_idx in (4, 5) else body_font
             else:
                 if idx % 2 == 0:
                     cell.fill = alt_fill

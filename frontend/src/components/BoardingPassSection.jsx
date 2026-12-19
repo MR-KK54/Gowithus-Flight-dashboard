@@ -1,5 +1,42 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, ArrowLeft, MapPin, Pencil, Search, Ticket, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ExternalLink, MapPin, Pencil, Search, Ticket, X } from 'lucide-react'
+
+const AIRLINE_CHECKIN_URLS = {
+  '6E': { name: 'IndiGo', url: 'https://www.goindigo.in/web-check-in.html' },
+  AI: { name: 'Air India', url: 'https://www.airindia.com/in/en/manage/web-check-in.html' },
+  IX: { name: 'Air India Express', url: 'https://www.airindiaexpress.com/check-in' },
+  UK: { name: 'Vistara / Air India', url: 'https://www.airindia.com/in/en/manage/web-check-in.html' },
+  SG: { name: 'SpiceJet', url: 'https://www.spicejet.com/checkin' },
+  QP: { name: 'Akasa Air', url: 'https://www.akasaair.com/check-in' },
+  EK: { name: 'Emirates', url: 'https://www.emirates.com/english/manage-booking/online-check-in/' },
+  EY: { name: 'Etihad Airways', url: 'https://www.etihad.com/en/manage/check-in' },
+  QR: { name: 'Qatar Airways', url: 'https://www.qatarairways.com/en/services-checking-in.html' },
+  SQ: { name: 'Singapore Airlines', url: 'https://www.singaporeair.com/en_UK/plan-and-book/check-in-online/' },
+  TR: { name: 'Scoot', url: 'https://checkin.flyscoot.com/' },
+  TG: { name: 'Thai Airways', url: 'https://www.thaiairways.com/en_TH/manage/i_checkin.page' },
+  MH: { name: 'Malaysia Airlines', url: 'https://www.malaysiaairlines.com/hq/en/plan-your-trip/check-in.html' },
+  AK: { name: 'AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
+  FD: { name: 'Thai AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
+  FZ: { name: 'flydubai', url: 'https://www.flydubai.com/en/flying-with-us/check-in/online-check-in' },
+  WY: { name: 'Oman Air', url: 'https://www.omanair.com/en/manage/online-check-in' },
+  GF: { name: 'Gulf Air', url: 'https://www.gulfair.com/before-you-travel/check-in' },
+  SV: { name: 'Saudia', url: 'https://www.saudia.com/before-you-fly/check-in/online-check-in' },
+  LH: { name: 'Lufthansa', url: 'https://www.lufthansa.com/in/en/online-check-in' },
+  BA: { name: 'British Airways', url: 'https://www.britishairways.com/travel/olcilandingpage/public/en_gb' },
+}
+
+function getAirlineCheckinInfo(flightNumber) {
+  const clean = (flightNumber || '').trim().toUpperCase().replace(/\s+/g, '')
+  const match = /^([A-Z0-9]{2})/.exec(clean)
+  const code = match ? match[1] : ''
+  if (code && AIRLINE_CHECKIN_URLS[code]) {
+    return AIRLINE_CHECKIN_URLS[code]
+  }
+  return {
+    name: clean || 'Airline',
+    url: `https://www.google.com/search?q=${encodeURIComponent(`${clean || 'airline'} web check in`)}`,
+  }
+}
 
 export const BOARDING_PASS_STAGES = [
   'Web Check-in Open',
@@ -85,6 +122,7 @@ export default function BoardingPassSection({
               : ev.destination || ev.travel_to || ev.travel_from || '—',
           date: ev.travel_date,
           time: ev.departure_time || '',
+          arrival_time: ev.arrival_time || '',
           hoursLeft,
           within48h: hoursLeft >= 0 && hoursLeft <= 48,
           ts: outTs,
@@ -113,6 +151,7 @@ export default function BoardingPassSection({
                   : '—',
             date: ev.return_date,
             time: ev.return_departure_time || '',
+            arrival_time: ev.return_arrival_time || '',
             hoursLeft,
             within48h: hoursLeft >= 0 && hoursLeft <= 48,
             ts: retTs,
@@ -205,11 +244,8 @@ export default function BoardingPassSection({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900 sm:text-base">
-                Boarding Pass Stages ({filteredLegs.length})
+                Boarding Pass Stages
               </h2>
-              <p className="text-xs text-slate-500">
-                Track and update boarding pass stages for flights departing within 48 hours or all scheduled trips
-              </p>
             </div>
           </div>
 
@@ -235,21 +271,7 @@ export default function BoardingPassSection({
         </div>
 
         {/* Stage Filter Pills */}
-        <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          <button
-            type="button"
-            onClick={() => setStageFilter('ALL')}
-            className={`rounded-lg border p-2.5 text-left transition ${
-              stageFilter === 'ALL'
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <div className="text-base font-bold">
-              {windowFilter === '48h' ? within48hCount : allLegs.length}
-            </div>
-            <div className="text-[11px] font-medium">All Stages</div>
-          </button>
+        <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
           {BOARDING_PASS_STAGES.map((stage) => {
             const active = stageFilter === stage
             return (
@@ -301,9 +323,16 @@ export default function BoardingPassSection({
                         {item.leg}
                       </span>
                       {item.flight_number && (
-                        <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
-                          {item.flight_number}
-                        </span>
+                        <a
+                          href={getAirlineCheckinInfo(item.flight_number).url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`Open ${getAirlineCheckinInfo(item.flight_number).name} Web Check-in`}
+                          className="inline-flex items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800 hover:bg-blue-100"
+                        >
+                          <span>{item.flight_number}</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
                       )}
                       <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
                         <MapPin className="h-2.5 w-2.5" />
@@ -315,11 +344,25 @@ export default function BoardingPassSection({
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] font-medium text-slate-500">
-                      Departure: {item.date}
-                      {item.time ? ` • ${item.time}` : ''}
-                      {item.issue_from ? ` • ${item.issue_from}` : ''}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
+                      <span>
+                        Departure: {item.date}
+                        {item.time ? ` • ${item.time}` : ''}
+                        {item.arrival_time ? `–${item.arrival_time}` : ''}
+                        {item.issue_from ? ` • ${item.issue_from}` : ''}
+                      </span>
+                      {item.flight_number && (
+                        <a
+                          href={getAirlineCheckinInfo(item.flight_number).url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5] hover:bg-blue-100"
+                        >
+                          <span>Web Check-in ({getAirlineCheckinInfo(item.flight_number).name})</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">

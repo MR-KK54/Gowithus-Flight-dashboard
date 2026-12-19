@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Cake,
-  Edit3,
   FileSpreadsheet,
   Search,
   X,
@@ -41,16 +40,56 @@ export default function BirthdayDetailsSection({
   isDownloading,
   onBack,
   onDownloadExcel,
-  onEditRecord,
 }) {
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().getMonth())
+  const [rangeFilter, setRangeFilter] = useState('month') // 'month' | '3m' | '6m'
   const [searchQuery, setSearchQuery] = useState('')
 
+  const byId = useMemo(() => {
+    const map = new Map()
+    for (const r of records || []) map.set(r.id, r)
+    return map
+  }, [records])
+
+  const getRootHeadName = (rec) => {
+    if (!rec) return ''
+    let curr = rec
+    const seen = new Set()
+    while (curr.familyHeadId && curr.familyHeadId !== curr.id && !seen.has(curr.id)) {
+      seen.add(curr.id)
+      const parent = byId.get(curr.familyHeadId)
+      if (!parent) break
+      curr = parent
+    }
+    if (curr.id === rec.id) {
+      return rec.familyHeadName && rec.familyHeadName !== `${rec.first_name} ${rec.last_name}`.trim()
+        ? rec.familyHeadName
+        : ''
+    }
+    return [curr.title, curr.first_name, curr.last_name].filter(Boolean).join(' ')
+  }
+
   const items = useMemo(() => {
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const horizon = new Date(today)
+    horizon.setMonth(horizon.getMonth() + (rangeFilter === '6m' ? 6 : 3))
+    horizon.setHours(23, 59, 59, 999)
+
     const matched = []
     for (const rec of records || []) {
       const dob = parseDdmmyyyy(rec.date_of_birth)
-      if (!dob || dob.getMonth() !== selectedMonth) continue
+      if (!dob) continue
+
+      let sortKey = dob.getDate()
+      if (rangeFilter === 'month') {
+        if (dob.getMonth() !== selectedMonth) continue
+      } else {
+        const nextBday = new Date(today.getFullYear(), dob.getMonth(), dob.getDate())
+        if (nextBday < today) nextBday.setFullYear(today.getFullYear() + 1)
+        if (nextBday < today || nextBday > horizon) continue
+        sortKey = nextBday.getTime()
+      }
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
@@ -62,6 +101,7 @@ export default function BirthdayDetailsSection({
           rec.nationality,
           rec.date_of_birth,
           rec.company_name,
+          rec.familyHeadName,
         ]
           .filter(Boolean)
           .join(' ')
@@ -71,14 +111,14 @@ export default function BirthdayDetailsSection({
 
       matched.push({
         rec,
-        day: dob.getDate(),
+        sortKey,
         date: rec.date_of_birth,
       })
     }
 
-    matched.sort((a, b) => a.day - b.day)
+    matched.sort((a, b) => a.sortKey - b.sortKey)
     return matched
-  }, [records, selectedMonth, searchQuery])
+  }, [records, selectedMonth, rangeFilter, searchQuery])
 
   const filteredRecords = items.map((i) => i.rec)
 
@@ -103,7 +143,7 @@ export default function BirthdayDetailsSection({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Birthday Alerts — {MONTH_NAMES[selectedMonth]}
+                Birthday Alerts
               </h2>
             </div>
           </div>
@@ -124,12 +164,19 @@ export default function BirthdayDetailsSection({
         </div>
 
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs font-semibold text-slate-600">Month:</label>
             <select
               value={selectedMonth}
-              onChange={(e) => setSelectedMonth(Number(e.target.value))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+              onChange={(e) => {
+                setSelectedMonth(Number(e.target.value))
+                setRangeFilter('month')
+              }}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold focus:border-indigo-500 focus:outline-none ${
+                rangeFilter === 'month'
+                  ? 'border-indigo-400 bg-indigo-50/40 text-indigo-900'
+                  : 'border-slate-300 bg-white text-slate-700'
+              }`}
             >
               {MONTH_NAMES.map((name, idx) => (
                 <option key={name} value={idx}>
@@ -137,6 +184,28 @@ export default function BirthdayDetailsSection({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={() => setRangeFilter('3m')}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                rangeFilter === '3m'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Within 3 Months
+            </button>
+            <button
+              type="button"
+              onClick={() => setRangeFilter('6m')}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                rangeFilter === '6m'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Within 6 Months
+            </button>
           </div>
 
           <div className="relative w-full sm:w-72">
@@ -164,7 +233,11 @@ export default function BirthdayDetailsSection({
           <div className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-10 text-center">
             <Cake className="mb-2 h-7 w-7 text-indigo-300" />
             <p className="text-sm font-semibold text-slate-700">
-              No birthdays found in {MONTH_NAMES[selectedMonth]}
+              {rangeFilter === '3m'
+                ? 'No birthdays found within the next 3 months'
+                : rangeFilter === '6m'
+                  ? 'No birthdays found within the next 6 months'
+                  : `No birthdays found in ${MONTH_NAMES[selectedMonth]}`}
             </p>
           </div>
         ) : (
@@ -172,12 +245,8 @@ export default function BirthdayDetailsSection({
             <table className="w-full border-collapse text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Passenger</th>
+                  <th className="px-4 py-2.5">Passenger Name</th>
                   <th className="px-4 py-2.5">Date of Birth</th>
-                  <th className="px-4 py-2.5">Passport No.</th>
-                  <th className="px-4 py-2.5">Nationality</th>
-                  <th className="px-4 py-2.5">Expiry Date</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -185,10 +254,16 @@ export default function BirthdayDetailsSection({
                   const fullName = [rec.title, rec.first_name, rec.last_name]
                     .filter(Boolean)
                     .join(' ')
+                  const headName = getRootHeadName(rec)
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-2.5 font-semibold text-slate-900">
-                        {fullName || 'Unnamed'}
+                        <span>{fullName || 'Unnamed'}</span>
+                        {headName && (
+                          <span className="ml-1.5 font-normal text-slate-500">
+                            ({headName})
+                          </span>
+                        )}
                         {rec.company_name && (
                           <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
                             {rec.company_name}
@@ -199,21 +274,6 @@ export default function BirthdayDetailsSection({
                         <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
                           {date}
                         </span>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">
-                        {rec.passport_number || '—'}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-600">{rec.nationality || '—'}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{rec.expiry_date || '—'}</td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onEditRecord(rec)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          <span>Edit</span>
-                        </button>
                       </td>
                     </tr>
                   )

@@ -468,11 +468,8 @@ export default function VisaSection({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Visa Records ({visas.length})
+                Visa Records
               </h2>
-              <p className="text-xs text-slate-500">
-                Track customer visa applications, approvals, and expiry dates
-              </p>
             </div>
           </div>
 
@@ -738,11 +735,6 @@ export default function VisaSection({
                   <tr key={v.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-2.5 font-bold text-slate-900">
                       <div>{v.customer_name}</div>
-                      {v.notes && (
-                        <div className="text-[11px] font-normal text-slate-500">
-                          {v.notes}
-                        </div>
-                      )}
                     </td>
                     <td className="px-4 py-2.5 font-mono font-semibold text-slate-700">
                       {v.passport_number || '—'}

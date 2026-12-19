@@ -60,6 +60,33 @@ const VISA_STATUS_LIST = [
   'Rejected',
 ]
 
+const DAILY_THOUGHTS = [
+  'Small consistent steps every day build lasting excellence.',
+  'Great service turns every traveler into a lifelong guest.',
+  'Focus on clarity and care—details make the journey unforgettable.',
+  'Stay organized, stay calm, and make today count.',
+  'Every problem solved smoothly is a memory earned for a client.',
+  'Progress comes from showing up with energy and purpose.',
+  'Kindness and precision go hand in hand in great hospitality.',
+]
+
+const DAILY_HEALTH_ADVICE = [
+  'Drink a glass of water every hour and rest your eyes from the screen.',
+  'Take a 5-minute stretch break and keep your posture upright.',
+  'Step outside for fresh air and sunlight between tasks.',
+  'Keep hydrated and enjoy a balanced, nutritious lunch today.',
+  'Look 20 feet away for 20 seconds every 20 minutes to protect your eyes.',
+  'Take deep breaths to reset your focus and lower stress.',
+  'Walk for 10 minutes after meals to boost energy and digestion.',
+]
+
+function getTimeGreeting() {
+  const hour = new Date().getHours()
+  if (hour < 12) return 'Good Morning'
+  if (hour < 17) return 'Good Afternoon'
+  return 'Good Evening'
+}
+
 export default function DashboardSection({
   records,
   travelEvents = [],
@@ -67,6 +94,7 @@ export default function DashboardSection({
   visaRecords = [],
   boardingStages = {},
   companyProfile = { companyName: 'Go With Us Holidays', logoUrl: '/gowithus-logo.png' },
+  userName = 'User',
   onNavigate,
   onViewExpiring,
   onViewBirthdays,
@@ -185,7 +213,7 @@ export default function DashboardSection({
       })
       .slice(0, 5)
 
-    const upcomingTours = (tourEvents || [])
+    const presentAndFutureTours = (tourEvents || [])
       .filter((ev) => {
         const dt = parseDdmmyyyy(ev.travel_date)
         const retDt = ev.return_date ? parseDdmmyyyy(ev.return_date) : null
@@ -196,7 +224,8 @@ export default function DashboardSection({
         const db = parseDdmmyyyy(b.travel_date)?.getTime() || 0
         return da - db
       })
-      .slice(0, 5)
+
+    const upcomingTours = presentAndFutureTours.slice(0, 5)
 
     const twoDaysOut = new Date(now)
     twoDaysOut.setDate(twoDaysOut.getDate() + 2)
@@ -310,6 +339,7 @@ export default function DashboardSection({
       upcomingTrips,
       upcomingTours,
       upcomingTripsCount: presentAndFutureTrips.length,
+      activeToursCount: presentAndFutureTours.length,
       dueForTimingCheck,
       boardingPassAlerts,
       visaCounts,
@@ -338,33 +368,31 @@ export default function DashboardSection({
   let donutOffset = 0
   const activeVisaSegs = analytics.visaSegments.filter((s) => s.count > 0)
 
+  const dayIndex = Math.floor(Date.now() / (1000 * 60 * 60 * 24))
+  const dailyThought = DAILY_THOUGHTS[dayIndex % DAILY_THOUGHTS.length]
+  const dailyHealth = DAILY_HEALTH_ADVICE[dayIndex % DAILY_HEALTH_ADVICE.length]
+  const greeting = getTimeGreeting()
+
   return (
     <div className="space-y-4">
-      {/* Zoho-style Top Sub-Tab Strip */}
-      <div className="-mx-3 -mt-4 flex items-center justify-between border-b border-slate-200 bg-white px-4 pt-1 sm:-mx-5 sm:px-6">
-        <div className="flex items-center gap-6">
-          {[
-            { id: 'dashboard', label: 'Dashboard' },
-            { id: 'flights', label: 'Upcoming Flights' },
-            { id: 'passports', label: 'Alerts & Passports' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`border-b-2 pb-2.5 pt-2 text-xs font-semibold transition sm:text-[13px] ${
-                subTab === tab.id
-                  ? 'border-[#2474E5] text-slate-900'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {/* Greeting & Daily Thought / Health Advice Header */}
+      <div className="-mx-3 -mt-4 flex flex-col justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 sm:-mx-5 sm:flex-row sm:items-center sm:px-6">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+            Hi, {userName || 'User'}
+          </h2>
+          <p className="text-xs font-medium text-slate-500">{greeting}</p>
         </div>
-        <span className="hidden text-[11px] font-medium text-slate-400 sm:inline">
-          Operations Overview
-        </span>
+        <div className="flex flex-col gap-1 text-left sm:items-end sm:text-right">
+          <p className="text-[11px] text-slate-700">
+            <span className="font-semibold text-[#2474E5]">Thought for the day:</span>{' '}
+            {dailyThought}
+          </p>
+          <p className="text-[11px] text-slate-600">
+            <span className="font-semibold text-emerald-700">Health Advice:</span>{' '}
+            {dailyHealth}
+          </p>
+        </div>
       </div>
 
       {/* Top Row: Boarding Pass Alerts & Passport/Birthday Watchlist */}
@@ -375,11 +403,8 @@ export default function DashboardSection({
               <div className="flex items-center gap-2">
                 <Ticket className="h-4 w-4 text-amber-600" />
                 <h3 className="text-sm font-bold text-slate-800">
-                  Boarding Pass Alerts ({analytics.boardingPassAlerts.length})
+                  Boarding Pass Alerts
                 </h3>
-                <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                  48h Window
-                </span>
               </div>
               <button
                 type="button"
@@ -433,20 +458,10 @@ export default function DashboardSection({
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                           {item.leg}
                         </span>
-                        {item.flight_number && (
-                          <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2474E5]">
-                            {item.flight_number}
-                          </span>
-                        )}
                         {item.route && (
                           <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
                             <MapPin className="h-2.5 w-2.5" />
                             {item.route}
-                          </span>
-                        )}
-                        {item.pnr && (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
-                            PNR: {item.pnr}
                           </span>
                         )}
                       </div>
@@ -479,7 +494,12 @@ export default function DashboardSection({
               <h3 className="text-sm font-bold text-slate-800">Passport &amp; Birthday Watchlist</h3>
               <button
                 type="button"
-                onClick={() => onNavigate('customers')}
+                onClick={() =>
+                  analytics.expiringWithinSixMonths.length === 0 &&
+                  analytics.birthdaysThisMonth.length > 0
+                    ? onViewBirthdays?.()
+                    : onViewExpiring?.('within6m')
+                }
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
               >
                 <span>View All</span>
@@ -520,97 +540,6 @@ export default function DashboardSection({
             </div>
           </section>
         </div>
-      )}
-
-      {/* Row 1: Zoho Cash-Flow-Style Operations Trend + Summary */}
-      {subTab === 'dashboard' && (
-        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-            <h3 className="text-sm font-bold text-slate-800">Travel &amp; Operations Overview</h3>
-            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              Next 6 Months
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="lg:col-span-8">
-              <div className="mb-2 flex items-center gap-4 text-[11px] text-slate-600">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-[#2474E5]" />
-                  Scheduled Flights
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
-                  Passport Expiries
-                </span>
-              </div>
-              <div className="flex h-36 items-end justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/50 px-4 pb-3 pt-5">
-                {analytics.monthlySeries.map((m) => (
-                  <div key={m.label} className="flex flex-1 flex-col items-center gap-1.5">
-                    <div className="flex h-22 w-full items-end justify-center gap-1">
-                      <div
-                        title={`${m.flights} flight(s)`}
-                        style={{ height: `${Math.max(8, (m.flights / maxSeriesVal) * 100)}%` }}
-                        className="w-3.5 rounded-t bg-[#2474E5] transition-all sm:w-4"
-                      />
-                      <div
-                        title={`${m.expiries} passport expiry(s)`}
-                        style={{ height: `${Math.max(8, (m.expiries / maxSeriesVal) * 100)}%` }}
-                        className="w-3.5 rounded-t bg-amber-400 transition-all sm:w-4"
-                      />
-                    </div>
-                    <span className="text-[10px] font-medium text-slate-500">{m.label}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-col justify-between divide-y divide-slate-100 border-t border-slate-100 pt-2 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-              <div className="flex items-center justify-between py-2">
-                <span className="text-xs text-slate-500">Total Customers</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate?.('customers')}
-                  className="text-base font-extrabold text-slate-900 hover:text-[#2474E5]"
-                >
-                  {(records || []).length}
-                </button>
-              </div>
-              <div className="flex items-center justify-between py-2">
-                <span className="text-xs text-slate-500">Upcoming Flights</span>
-                <button
-                  type="button"
-                  onClick={() => onViewTravelCalendar?.()}
-                  className="text-base font-extrabold text-[#2474E5]"
-                >
-                  {analytics.upcomingTripsCount}
-                </button>
-              </div>
-              <div className="flex items-center justify-between py-2">
-                <span className="text-xs text-slate-500">Active Visas</span>
-                <button
-                  type="button"
-                  onClick={() => onViewVisa?.('ALL')}
-                  className="text-base font-extrabold text-emerald-600"
-                >
-                  {analytics.visaTotal}
-                </button>
-              </div>
-              <div className="flex items-center justify-between py-2">
-                <span className="text-xs text-slate-500">48h Boarding Alerts</span>
-                <button
-                  type="button"
-                  onClick={() => onViewBoardingPass?.()}
-                  className={`text-base font-extrabold ${
-                    analytics.boardingPassAlerts.length > 0 ? 'text-amber-600' : 'text-slate-700'
-                  }`}
-                >
-                  {analytics.boardingPassAlerts.length}
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
       )}
 
       {/* Row 2: Single-Line 3-Column Grid (Travel Calendar + Tour Calendar + Visa Status) */}
@@ -654,14 +583,6 @@ export default function DashboardSection({
                         <span>Auto-sync active</span>
                       )}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onViewReport?.()}
-                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
-                    >
-                      <FileText className="h-3 w-3" />
-                      <span>Report</span>
-                    </button>
                   </>
                 )}
                 <button
@@ -727,16 +648,11 @@ export default function DashboardSection({
                                 : ev.destination || ev.travel_to || ev.travel_from}
                             </span>
                           )}
-                          {ev.pnr && (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
-                              {ev.pnr}
-                            </span>
-                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 text-[11px]">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
-                            Ticket: {ev.travel_date || '—'}
+                            {ev.travel_date || '—'}
                             {ev.departure_time ? ` • ${ev.departure_time}` : ''}
                             {ev.arrival_time ? `–${ev.arrival_time}` : ''}
                           </span>
@@ -779,10 +695,6 @@ export default function DashboardSection({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-slate-500">
-                        <span>
-                          {ev.travel_date}
-                          {ev.return_date ? ` → ${ev.return_date}` : ''}
-                        </span>
                         {ev.flight_number && (
                           <a
                             href={`https://www.google.com/search?q=${encodeURIComponent(
@@ -958,6 +870,95 @@ export default function DashboardSection({
             </section>
           )}
         </div>
+      )}
+
+      {/* Bottom: Travel & Operations Overview */}
+      {subTab === 'dashboard' && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <h3 className="text-sm font-bold text-slate-800">Travel &amp; Operations Overview</h3>
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              Next 6 Months
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="lg:col-span-8">
+              <div className="mb-2 flex items-center gap-4 text-[11px] text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-[#2474E5]" />
+                  Scheduled Flights
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
+                  Passport Expiries
+                </span>
+              </div>
+              <div className="flex h-36 items-end justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/50 px-4 pb-3 pt-5">
+                {analytics.monthlySeries.map((m) => (
+                  <div key={m.label} className="flex flex-1 flex-col items-center gap-1.5">
+                    <div className="flex h-22 w-full items-end justify-center gap-1">
+                      <div
+                        title={`${m.flights} flight(s)`}
+                        style={{ height: `${Math.max(8, (m.flights / maxSeriesVal) * 100)}%` }}
+                        className="w-3.5 rounded-t bg-[#2474E5] transition-all sm:w-4"
+                      />
+                      <div
+                        title={`${m.expiries} passport expiry(s)`}
+                        style={{ height: `${Math.max(8, (m.expiries / maxSeriesVal) * 100)}%` }}
+                        className="w-3.5 rounded-t bg-amber-400 transition-all sm:w-4"
+                      />
+                    </div>
+                    <span className="text-[10px] font-medium text-slate-500">{m.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between divide-y divide-slate-100 border-t border-slate-100 pt-2 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Total Customers</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate?.('customers')}
+                  className="text-base font-extrabold text-slate-900 hover:text-[#2474E5]"
+                >
+                  {(records || []).length}
+                </button>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Upcoming Flights</span>
+                <button
+                  type="button"
+                  onClick={() => onViewTravelCalendar?.()}
+                  className="text-base font-extrabold text-[#2474E5]"
+                >
+                  {analytics.upcomingTripsCount}
+                </button>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Active Visas</span>
+                <button
+                  type="button"
+                  onClick={() => onViewVisa?.('ALL')}
+                  className="text-base font-extrabold text-emerald-600"
+                >
+                  {analytics.visaTotal}
+                </button>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <span className="text-xs text-slate-500">Active Tours</span>
+                <button
+                  type="button"
+                  onClick={() => onViewTourCalendar?.()}
+                  className="text-base font-extrabold text-teal-600"
+                >
+                  {analytics.activeToursCount}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
       )}
     </div>
   )

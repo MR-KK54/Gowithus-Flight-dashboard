@@ -52,10 +52,22 @@ export const supabase = isSupabaseConfigured
     })
   : null
 
-export async function createTeamUser({ userName, email, password, role = 'staff' }) {
+export async function createTeamUser({
+  userName,
+  email,
+  givenName,
+  surname,
+  contactNo,
+  password,
+  role = 'staff',
+}) {
   if (!isSupabaseConfigured) {
     throw new Error('Supabase authentication is not configured.')
   }
+  const cleanEmail = (email || userName || '').trim()
+  const cleanGivenName = (givenName || '').trim()
+  const cleanSurname = (surname || '').trim()
+  const fullName = [cleanGivenName, cleanSurname].filter(Boolean).join(' ').trim() || cleanEmail
   const tempClient = createClient(supabaseUrl, supabaseKey, {
     auth: {
       persistSession: false,
@@ -63,11 +75,15 @@ export async function createTeamUser({ userName, email, password, role = 'staff'
     },
   })
   const { data, error } = await tempClient.auth.signUp({
-    email: email.trim(),
+    email: cleanEmail,
     password,
     options: {
       data: {
-        full_name: (userName || '').trim(),
+        user_name: cleanEmail,
+        given_name: cleanGivenName,
+        surname: cleanSurname,
+        full_name: fullName,
+        contact_no: (contactNo || '').trim(),
         role: role === 'super_admin' ? 'super_admin' : 'staff',
       },
     },
@@ -176,42 +192,80 @@ export function fromDbRow(row) {
   }
 }
 
+const FAST_RECORD_COLUMNS =
+  'id,title,first_name,last_name,date_of_birth,nationality,passport_number,issue_date,expiry_date,issue_country,company_name,phone_number,email_address,address,family_head_id,family_head_name,family_role,family_match_reason,family_matched,created_at'
+
 export async function fetchPassportRecords() {
   if (!supabase) return []
   const { data, error } = await supabase
     .from(TABLE)
-    .select('*')
+    .select(FAST_RECORD_COLUMNS)
     .order('created_at', { ascending: true })
   if (error) throw error
   return (data || []).map(fromDbRow)
 }
 
-export async function upsertPassportRecord(record) {
-  if (!supabase) return record
+export async function fetchPassportRecordMedia(id) {
+  if (!supabase || !id) return { passport_photo: '', passport_preview: '' }
   const { data, error } = await supabase
     .from(TABLE)
-    .upsert(toDbRow(record), { onConflict: 'id' })
+    .select('passport_photo')
+    .eq('id', String(id))
+    .single()
+  if (error || !data) return { passport_photo: '', passport_preview: '' }
+  const media = decodePassportMedia(data.passport_photo)
+  return {
+    passport_photo: media.photo,
+    passport_preview: media.passport,
+  }
+}
+
+export async function upsertPassportRecord(record) {
+  if (!supabase) return record
+  const recWithStorage = { ...record }
+  if (recWithStorage.passport_photo?.startsWith('data:')) {
+    recWithStorage.passport_photo = await uploadPassportMedia(
+      recWithStorage.passport_photo,
+      recWithStorage.id,
+      'photo'
+    )
+  }
+  if (recWithStorage.passport_preview?.startsWith('data:')) {
+    recWithStorage.passport_preview = await uploadPassportMedia(
+      recWithStorage.passport_preview,
+      recWithStorage.id,
+      'passport'
+    )
+  }
+  const { data, error } = await supabase
+    .from(TABLE)
+    .upsert(toDbRow(recWithStorage), { onConflict: 'id' })
     .select()
     .single()
   if (error) throw error
   return fromDbRow(data)
 }
 
+const STORAGE_BUCKET = 'Gowithus Passport and Photo'
+
 export async function uploadPassportMedia(dataUrl, recordId, kind = 'passport') {
   if (!supabase || !dataUrl || !dataUrl.startsWith('data:')) return dataUrl || ''
   try {
     const res = await fetch(dataUrl)
     const blob = await res.blob()
-    const ext = (blob.type.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '') || 'jpg'
+    const rawExt = (blob.type.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '')
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt || 'jpg'
     const path = `${recordId}/${kind}-${Date.now()}.${ext}`
     const { error } = await supabase.storage
-      .from('passport-media')
+      .from(STORAGE_BUCKET)
       .upload(path, blob, { upsert: true, contentType: blob.type || 'image/jpeg' })
     if (error) return dataUrl
     const { data: signed } = await supabase.storage
-      .from('passport-media')
-      .createSignedUrl(path, 60 * 60 * 24 * 365)
-    return signed?.signedUrl || dataUrl
+      .from(STORAGE_BUCKET)
+      .createSignedUrl(path, 60 * 60 * 24 * 365 * 5)
+    if (signed?.signedUrl) return signed.signedUrl
+    const { data: pub } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path)
+    return pub?.publicUrl || dataUrl
   } catch {
     return dataUrl
   }
@@ -246,7 +300,20 @@ export async function updatePassportRecord(id, patch) {
     if (col) dbPatch[col] = v ?? (col === 'family_matched' ? false : '')
   }
   if (patch.passport_preview !== undefined || patch.passport_photo !== undefined) {
-    dbPatch.passport_photo = encodePassportMedia(patch.passport_photo, patch.passport_preview)
+    let nextPhoto = patch.passport_photo
+    let nextPassport = patch.passport_preview
+    if (nextPhoto && nextPhoto.startsWith('data:')) {
+      nextPhoto = await uploadPassportMedia(nextPhoto, id, 'photo')
+    }
+    if (nextPassport && nextPassport.startsWith('data:')) {
+      nextPassport = await uploadPassportMedia(nextPassport, id, 'passport')
+    }
+    if (nextPhoto === undefined || nextPassport === undefined) {
+      const existing = await fetchPassportRecordMedia(id)
+      if (nextPhoto === undefined) nextPhoto = existing.passport_photo
+      if (nextPassport === undefined) nextPassport = existing.passport_preview
+    }
+    dbPatch.passport_photo = encodePassportMedia(nextPhoto, nextPassport)
   }
   const { data, error } = await supabase
     .from(TABLE)
