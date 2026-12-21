@@ -92,6 +92,8 @@ export async function createTeamUser({
   return data
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+
 export async function apiFetch(input, init = {}) {
   if (!supabase) {
     throw new Error('Supabase authentication is not configured.')
@@ -105,7 +107,11 @@ export async function apiFetch(input, init = {}) {
 
   const headers = new Headers(init.headers || {})
   headers.set('Authorization', `Bearer ${data.session.access_token}`)
-  return fetch(input, { ...init, headers })
+  const url =
+    typeof input === 'string' && input.startsWith('/api') && API_BASE
+      ? `${API_BASE}${input}`
+      : input
+  return fetch(url, { ...init, headers })
 }
 
 const TABLE = 'passport_records'

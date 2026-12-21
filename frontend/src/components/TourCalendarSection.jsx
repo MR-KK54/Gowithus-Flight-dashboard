@@ -253,6 +253,14 @@ export default function TourCalendarSection({
             >
               <ChevronRight className="h-4 w-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => setShowAddForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Tour</span>
+            </button>
           </div>
         </div>
 
@@ -474,15 +482,6 @@ export default function TourCalendarSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAddForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add Tour</span>
-            </button>
-
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
