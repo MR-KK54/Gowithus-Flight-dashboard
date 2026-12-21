@@ -1,11 +1,17 @@
 {
   "name": "gowithus-flight-dashboard",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-19",
   "build": {
-    "command": "npm --prefix frontend ci && VITE_API_BASE_URL=https://gowithus-flight-dashboard.onrender.com npm --prefix frontend run build"
+    "command": "npm --prefix frontend ci && npm --prefix frontend run build"
   },
   "assets": {
     "directory": "./frontend/dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application"
+  },
+  "vars": {
+    "SUPABASE_URL": "https://veyiistgxpjwbjgxgyzg.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal"
   }
 }
