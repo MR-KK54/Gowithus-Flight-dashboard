@@ -1,5 +1,6 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  MoreVertical,
   Plane,
   Plus,
   Search,
@@ -19,9 +21,25 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import DocumentViewer from './DocumentViewer'
 
 const HEAD_ROLES = new Set(['Head', 'Grandfather', 'Grandmother', 'Father', 'Mother'])
 const MEMBER_ROLES = new Set(['Member', 'Son', 'Daughter', 'Spouse', 'Husband', 'Daughter / Spouse'])
+
+function maskEmail(email) {
+  const s = (email || '').trim()
+  if (!s) return '—'
+  const [local, domain] = s.split('@')
+  if (!domain) return `${s.slice(0, 2)}***`
+  return `${local.slice(0, 2)}***@${domain}`
+}
+
+function maskPhone(phone) {
+  const s = (phone || '').trim()
+  if (!s) return '—'
+  if (s.length <= 4) return '••••'
+  return `${'•'.repeat(Math.max(4, s.length - 4))}${s.slice(-4)}`
+}
 
 function parseDobMs(dob) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((dob || '').trim())
@@ -208,6 +226,8 @@ function RecordCard({
   onDeleteRecord,
   onAttachPassportMedia,
   onLoadRecordMedia,
+  onAddFamilyMember,
+  isSuperAdmin = true,
 }) {
   const [showDetails, setShowDetails] = useState(Boolean(defaultShowDetails))
   const [showHistory, setShowHistory] = useState(false)
@@ -221,6 +241,7 @@ function RecordCard({
   const [historySort, setHistorySort] = useState('date_desc') // 'date_desc' | 'date_asc' | 'route_asc' | 'issue_asc'
   const [previewModal, setPreviewModal] = useState(null)
   const [uploadChoiceOpen, setUploadChoiceOpen] = useState(false)
+  const [cardMenuOpen, setCardMenuOpen] = useState(false)
 
   const personPhotoUrl = rec.passport_photo || rec.photo_url || ''
   const passportPreviewUrl = rec.passport_preview || ''
@@ -345,19 +366,6 @@ function RecordCard({
             <span className="text-xs font-bold text-slate-900">
               #{index + 1} {fullName || 'Unnamed'}
             </span>
-            {rec.familyRole && !isChild && (
-              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
-                Family Head{memberCount > 0 ? ` (${memberCount})` : ''}
-              </span>
-            )}
-            {rec.familyRole && isChild && (
-              <span
-                className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800"
-                title={rec.familyMatchReason || ''}
-              >
-                Member
-              </span>
-            )}
             {rec.company_name && (
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
                 {rec.company_name}
@@ -366,79 +374,77 @@ function RecordCard({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setShowDetails((v) => {
-                if (v) {
-                  setShowHistory(false)
-                  setShowVisaHistory(false)
-                }
-                return !v
-              })
-            }}
-            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
-          >
-            {showDetails ? 'Hide' : 'View'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onEditRecord(rec)}
-            className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-blue-600"
-            title="Edit record"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          {onDeleteRecord && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="relative">
             <button
               type="button"
-              onClick={() => onDeleteRecord(rec.id)}
-              className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-red-600"
-              title="Remove record"
+              onClick={() => setCardMenuOpen((o) => !o)}
+              className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+              title="Actions"
+              aria-label="Actions"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <MoreVertical className="h-4 w-4" />
             </button>
-          )}
+            {cardMenuOpen && (
+              <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCardMenuOpen(false)
+                    setShowHistory((v) => !v)
+                    setShowVisaHistory(false)
+                  }}
+                  className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium hover:bg-slate-50 ${
+                    showHistory ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
+                  }`}
+                >
+                  <Plane className="h-3.5 w-3.5 text-[#2474E5]" />
+                  <span>Travel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCardMenuOpen(false)
+                    setShowVisaHistory((v) => !v)
+                    setShowHistory(false)
+                  }}
+                  className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium hover:bg-slate-50 ${
+                    showVisaHistory ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700'
+                  }`}
+                >
+                  <FileBadge2 className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>Visa</span>
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCardMenuOpen(false)
+                    onEditRecord(rec)
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Edit3 className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Edit</span>
+                </button>
+                {onDeleteRecord && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCardMenuOpen(false)
+                      onDeleteRecord(rec.id)
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-
-      {showDetails && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setShowHistory((v) => !v)
-              setShowVisaHistory(false)
-            }}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-              showHistory
-                ? 'border-blue-300 bg-blue-50 text-blue-700'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-            }`}
-            title="View customer travel history"
-          >
-            <Plane className="h-3 w-3" />
-            <span>Travel ({travelHistory.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowVisaHistory((v) => !v)
-              setShowHistory(false)
-            }}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-              showVisaHistory
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-            }`}
-            title="View customer visa history"
-          >
-            <FileBadge2 className="h-3 w-3" />
-            <span>Visa ({visaHistory.length})</span>
-          </button>
-        </div>
-      )}
 
       {showDetails && showHistory && (
         <div className="mt-2.5 rounded-lg border border-blue-100 bg-blue-50/40 p-2.5 text-[11px]">
@@ -511,49 +517,84 @@ function RecordCard({
           ) : (
             <div className="space-y-1.5">
               {filteredTravelHistory.map((ev) => {
-                const route =
+                const onwardSector =
                   ev.travel_from && ev.travel_to
                     ? `${ev.travel_from} → ${ev.travel_to}`
                     : ev.destination || ev.travel_to || ev.travel_from || '—'
+                const onwardTimes = ev.departure_time
+                  ? `${ev.departure_time}${ev.arrival_time ? `–${ev.arrival_time}` : ''}`
+                  : ''
+                const onwardTimingText = [ev.travel_date, onwardTimes].filter(Boolean).join(' • ')
+
+                const hasReturn = Boolean(
+                  ev.return_date ||
+                    ev.return_from ||
+                    ev.return_to ||
+                    ev.return_departure_time ||
+                    ev.return_arrival_time ||
+                    ev.return_flight_number
+                )
+                const returnSector =
+                  ev.return_from && ev.return_to
+                    ? `${ev.return_from} → ${ev.return_to}`
+                    : ev.travel_to && ev.travel_from
+                      ? `${ev.travel_to} → ${ev.travel_from}`
+                      : ev.return_to || ev.return_from || '—'
+                const returnTimes = ev.return_departure_time
+                  ? `${ev.return_departure_time}${ev.return_arrival_time ? `–${ev.return_arrival_time}` : ''}`
+                  : ''
+                const returnTimingText = [ev.return_date, returnTimes].filter(Boolean).join(' • ')
+
                 return (
                   <div
                     key={ev.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-100 bg-white px-2.5 py-1.5"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-100 bg-white px-3 py-1.5"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-900">{route}</span>
-                      {ev.flight_number && (
-                        <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
-                          {ev.flight_number}
-                        </span>
-                      )}
-                      {ev.pnr && (
-                        <span className="font-mono text-[10px] text-slate-600">
-                          PNR: {ev.pnr}
-                        </span>
-                      )}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] leading-snug">
                       {ev.issue_from && (
                         <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
                           {ev.issue_from}
                         </span>
                       )}
-                    </div>
-                    <div className="flex items-center gap-2 font-medium text-slate-700">
-                      <span>
-                        {ev.travel_date}
-                        {ev.departure_time ? ` (${ev.departure_time}${ev.arrival_time ? `–${ev.arrival_time}` : ''})` : ''}
-                        {ev.return_date ? ` • Return: ${ev.return_date}` : ''}
+                      {ev.flight_number && (
+                        <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
+                          {ev.flight_number}
+                          {ev.return_flight_number && ev.return_flight_number !== ev.flight_number
+                            ? ` / ${ev.return_flight_number}`
+                            : ''}
+                        </span>
+                      )}
+                      {ev.pnr && (
+                        <span className="font-mono text-[11px] font-semibold text-slate-800">
+                          {ev.pnr}
+                          {ev.return_pnr && ev.return_pnr !== ev.pnr ? ` / ${ev.return_pnr}` : ''}
+                        </span>
+                      )}
+                      <span className="font-semibold text-slate-900">
+                        {onwardSector}
+                        {onwardTimingText ? (
+                          <span className="ml-1 font-normal text-slate-600">({onwardTimingText})</span>
+                        ) : null}
                       </span>
-                      {onViewTravel && (
-                        <button
-                          type="button"
-                          onClick={() => onViewTravel(ev)}
-                          className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
-                        >
-                          View →
-                        </button>
+                      {hasReturn && (
+                        <span className="font-semibold text-slate-900">
+                          <span className="mr-1.5 text-slate-400">•</span>
+                          {returnSector}
+                          {returnTimingText ? (
+                            <span className="ml-1 font-normal text-slate-600">({returnTimingText})</span>
+                          ) : null}
+                        </span>
                       )}
                     </div>
+                    {onViewTravel && (
+                      <button
+                        type="button"
+                        onClick={() => onViewTravel(ev)}
+                        className="shrink-0 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
+                      >
+                        View →
+                      </button>
+                    )}
                   </div>
                 )
               })}
@@ -604,7 +645,7 @@ function RecordCard({
                     ? 'bg-emerald-100 text-emerald-800'
                     : v.status === 'Rejected'
                       ? 'bg-red-100 text-red-700'
-                      : v.status === 'In Review' || v.status === 'Submitted' || v.status === 'Processing in Embassy' || v.status === 'In review' || v.status === 'In applied' || v.status === 'In progress'
+                      : v.status === 'Pending' || v.status === 'Submitted to Embassy and Under Processing' || v.status === 'In Review' || v.status === 'Submitted' || v.status === 'Processing in Embassy' || v.status === 'In review' || v.status === 'In applied' || v.status === 'In progress'
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-blue-100 text-blue-800'
                 return (
@@ -659,46 +700,11 @@ function RecordCard({
               </dd>
             </div>
           ))}
-          <div>
-            <dt className="text-slate-400">Company Name</dt>
-            <dd className="truncate font-semibold text-slate-800">
-              {rec.company_name || '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-slate-400">Phone Number</dt>
-            <dd className="truncate font-semibold text-slate-800">
-              {rec.phone_number || '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-slate-400">Email Address</dt>
-            <dd className="truncate font-semibold text-slate-800">
-              {rec.email_address || '—'}
-            </dd>
-          </div>
-          <div className="sm:col-span-2">
-            <dt className="text-slate-400">Address</dt>
-            <dd className="font-semibold text-slate-800">
-              {rec.address || '—'}
-            </dd>
-          </div>
         </dl>
       )}
 
       {showDetails && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
-          {onAttachPassportMedia && (
-            <button
-              type="button"
-              onClick={() => setUploadChoiceOpen(true)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-              title="Upload Person Photo or Passport"
-            >
-              <UploadCloud className="h-3 w-3" />
-              <span>Upload</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={async () => {
@@ -733,6 +739,7 @@ function RecordCard({
               setPreviewModal({
                 kind: 'passport',
                 url: passportPreviewUrl,
+                pages: Array.isArray(rec.passport_pages) ? rec.passport_pages : [],
                 title: `${fullName || 'Customer'} — Passport`,
                 filename: passportFileName,
               })
@@ -761,24 +768,26 @@ function RecordCard({
             <Download className="h-3 w-3" />
             <span>Passport</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onCopyOne(rec, index)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-            title="Copy Passenger Details"
-          >
-            {copiedId === rec.id ? (
-              <>
-                <Check className="h-3 w-3 text-emerald-600" />
-                <span className="text-emerald-700">Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3 w-3" />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => onCopyOne(rec, index)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              title="Copy Passenger Details"
+            >
+              {copiedId === rec.id ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600" />
+                  <span className="text-emerald-700">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
 
@@ -949,12 +958,12 @@ function RecordCard({
                 </button>
               </div>
             </div>
-            <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-xl bg-slate-50 p-3">
+            <div className="rounded-xl bg-slate-50 p-2">
               {loadingMedia ? (
                 <div className="py-12 text-center text-xs text-slate-500">
                   Loading preview...
                 </div>
-              ) : !previewModal.url ? (
+              ) : !previewModal.url && !(previewModal.pages && previewModal.pages.length > 0) ? (
                 <div className="py-10 text-center text-xs text-slate-500">
                   <FileText className="mx-auto mb-2 h-10 w-10 text-slate-400" />
                   <p className="font-semibold text-slate-700">
@@ -968,26 +977,14 @@ function RecordCard({
                       : 'Click “Upload Passport” above to attach and preview it here.'}
                   </p>
                 </div>
-              ) : isRenderableImage(previewModal.url) ? (
-                <img
-                  src={previewModal.url}
-                  alt={previewModal.title}
-                  className="max-h-[65vh] rounded-lg object-contain shadow-sm"
-                />
-              ) : isPdfMedia(previewModal.url) ? (
-                <iframe
-                  src={previewModal.url}
-                  title={previewModal.title}
-                  className="h-[65vh] w-full rounded-lg border border-slate-200 bg-white"
-                />
               ) : (
-                <div className="py-10 text-center text-xs text-slate-600">
-                  <FileText className="mx-auto mb-2 h-10 w-10 text-[#2474E5]" />
-                  <p className="font-semibold">{previewModal.filename}</p>
-                  <p className="mt-1 text-slate-400">
-                    Click Download above to save this document.
-                  </p>
-                </div>
+                <DocumentViewer
+                  url={previewModal.url}
+                  pages={previewModal.pages || []}
+                  title={previewModal.title}
+                  filename={previewModal.filename}
+                  heightClass="h-[62vh]"
+                />
               )}
             </div>
           </div>
@@ -1015,13 +1012,60 @@ export default function ExportSection({
   onAttachPassportMedia,
   onLoadRecordMedia,
   onAddFamilyMember,
+  onMoveToFamily,
+  isSuperAdmin = true,
+  initialSearchQuery = '',
+  initialExpandedCustomerId = null,
+  searchTriggerKey = 0,
 }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL') // ALL | Head | Member | Standalone
   const [nationalityFilter, setNationalityFilter] = useState('ALL')
   const [expandedFamilyHeadId, setExpandedFamilyHeadId] = useState(null)
   const [expandedCustomerId, setExpandedCustomerId] = useState(null)
+  const [viewingCustomerId, setViewingCustomerId] = useState(null)
+  const [openActionMenu, setOpenActionMenu] = useState(null) // { rec, top, right }
+  const [moveTargetRec, setMoveTargetRec] = useState(null)
+  const [moveHeadId, setMoveHeadId] = useState('')
+  const [moveSearchQuery, setMoveSearchQuery] = useState('')
+  const [moveConfirmStep, setMoveConfirmStep] = useState(false)
   const [nameSortDir, setNameSortDir] = useState(null) // null | 'asc' | 'desc'
+
+  const findRootHeadId = (recId) => {
+    const byId = new Map((records || []).map((r) => [r.id, r]))
+    let curr = byId.get(recId)
+    const seen = new Set()
+    while (
+      curr &&
+      curr.familyHeadId &&
+      curr.familyHeadId !== curr.id &&
+      byId.has(curr.familyHeadId) &&
+      !seen.has(curr.id)
+    ) {
+      seen.add(curr.id)
+      curr = byId.get(curr.familyHeadId)
+    }
+    return curr ? curr.id : recId
+  }
+
+  useEffect(() => {
+    if (!searchTriggerKey) return
+    if (initialSearchQuery) {
+      setSearchQuery(initialSearchQuery)
+    }
+    if (initialExpandedCustomerId) {
+      const targetRec = (records || []).find((r) => r.id === initialExpandedCustomerId)
+      if (targetRec?.familyHeadId) {
+        setExpandedFamilyHeadId(findRootHeadId(targetRec.id))
+      } else {
+        setExpandedFamilyHeadId(initialExpandedCustomerId)
+      }
+      setExpandedCustomerId(initialExpandedCustomerId)
+      setViewingCustomerId(initialExpandedCustomerId)
+    } else {
+      setViewingCustomerId(null)
+    }
+  }, [searchTriggerKey, initialSearchQuery, initialExpandedCustomerId, records])
 
   const hasRecords = Array.isArray(records) && records.length > 0
 
@@ -1071,7 +1115,7 @@ export default function ExportSection({
       const kids = childrenByParent.get(nodeRec.id) || []
       const childRows = []
       for (const k of kids) {
-        childRows.push(...collectVisibleBranch(k, depth + 1, visited))
+        childRows.push(...collectVisibleBranch(k, 1, visited))
       }
       if (!matchedIds.has(nodeRec.id) && childRows.length === 0) {
         return []
@@ -1117,6 +1161,26 @@ export default function ExportSection({
   const isFiltered =
     Boolean(searchQuery.trim()) || roleFilter !== 'ALL' || nationalityFilter !== 'ALL'
 
+  useEffect(() => {
+    if (searchQuery.trim() && filteredRecords.length >= 1) {
+      const alreadyVisible = filteredRecords.some((r) => r.id === expandedCustomerId)
+      const target = alreadyVisible
+        ? filteredRecords.find((r) => r.id === expandedCustomerId)
+        : filteredRecords[0]
+      if (target) {
+        if (target.familyHeadId) {
+          setExpandedFamilyHeadId(findRootHeadId(target.id))
+        }
+        if (!alreadyVisible) {
+          setExpandedCustomerId(target.id)
+        }
+      }
+      if (filteredRecords.length === 1) {
+        setViewingCustomerId(filteredRecords[0].id)
+      }
+    }
+  }, [searchQuery, filteredRecords, expandedCustomerId])
+
   const toggleHead = (id) => {
     setCollapsedHeads((prev) => ({ ...prev, [id]: !prev[id] }))
   }
@@ -1146,7 +1210,7 @@ export default function ExportSection({
               <span>New Customer</span>
             </button>
           )}
-          {hasRecords && (
+          {hasRecords && isSuperAdmin && (
             <button
               type="button"
               onClick={() => onDownloadExcel(filteredRecords)}
@@ -1174,14 +1238,26 @@ export default function ExportSection({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                if (viewingCustomerId) setViewingCustomerId(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && filteredRecords.length >= 1) {
+                  e.preventDefault()
+                  setViewingCustomerId(filteredRecords[0].id)
+                }
+              }}
               placeholder="Search by name, passport number, nationality, country, DOB..."
               className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('')
+                  setViewingCustomerId(null)
+                }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                 title="Clear search"
               >
@@ -1206,7 +1282,81 @@ export default function ExportSection({
         </div>
       )}
 
-      {!hasRecords ? (
+      {(() => {
+        const viewingRec = viewingCustomerId
+          ? (records || []).find((r) => r.id === viewingCustomerId)
+          : null
+        if (!viewingRec) return null
+        const viewingIdx = (records || []).findIndex((r) => r.id === viewingRec.id)
+        const viewingIsMember = Boolean(
+          viewingRec.familyHeadId && viewingRec.familyHeadId !== viewingRec.id
+        )
+        const viewingFamilyRecords = (() => {
+          if (viewingIsMember) return []
+          const branchIds = new Set([viewingRec.id])
+          let added = true
+          while (added) {
+            added = false
+            for (const r of records || []) {
+              if (!branchIds.has(r.id) && r.familyHeadId && branchIds.has(r.familyHeadId)) {
+                branchIds.add(r.id)
+                added = true
+              }
+            }
+          }
+          return (records || []).filter((r) => branchIds.has(r.id))
+        })()
+        return (
+          <div className="mt-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewingCustomerId(null)
+                  setSearchQuery('')
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back to All Customers</span>
+              </button>
+              <span className="text-xs font-medium text-slate-500">
+                Showing full details for{' '}
+                <strong className="text-slate-800">
+                  {[viewingRec.title, viewingRec.first_name, viewingRec.last_name]
+                    .filter(Boolean)
+                    .join(' ') || 'Customer'}
+                </strong>
+              </span>
+            </div>
+            <RecordCard
+              rec={viewingRec}
+              index={viewingIdx >= 0 ? viewingIdx : 0}
+              isChild={viewingIsMember}
+              familyRecords={viewingFamilyRecords}
+              defaultShowDetails
+              isExpanded
+              travelHistory={getCustomerTravelHistory(viewingRec, travelEvents)}
+              visaHistory={getCustomerVisaHistory(viewingRec, visaRecords)}
+              onViewTravel={onViewTravel}
+              onViewVisa={onViewVisa}
+              copiedId={copiedId}
+              onCopyOne={onCopyOne}
+              onEditRecord={onEditRecord}
+              onDeleteRecord={(id) => {
+                setViewingCustomerId(null)
+                onDeleteRecord(id)
+              }}
+              onAttachPassportMedia={onAttachPassportMedia}
+              onLoadRecordMedia={onLoadRecordMedia}
+              onAddFamilyMember={onAddFamilyMember}
+              isSuperAdmin={isSuperAdmin}
+            />
+          </div>
+        )
+      })()}
+
+      {!viewingCustomerId && !hasRecords ? (
         <div className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-10 text-center">
           <FileText className="mb-2.5 h-8 w-8 text-slate-300" />
           <p className="text-sm font-semibold text-slate-700">
@@ -1230,11 +1380,11 @@ export default function ExportSection({
           </p>
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+        <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white md:overflow-visible">
+          <table className="w-full min-w-[640px] table-fixed border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-[#F7F8FA] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <th className="px-4 py-2.5">
+                <th className="w-[32%] px-4 py-2.5">
                   <button
                     type="button"
                     onClick={() =>
@@ -1250,10 +1400,10 @@ export default function ExportSection({
                     </span>
                   </button>
                 </th>
-                <th className="border-l border-slate-200 px-4 py-2.5">COMPANY NAME</th>
-                <th className="px-4 py-2.5">EMAIL</th>
-                <th className="px-4 py-2.5">PHONE</th>
-                <th className="px-4 py-2.5 text-right">ACTIONS</th>
+                <th className="w-[20%] border-l border-slate-200 px-4 py-2.5">COMPANY NAME</th>
+                <th className="w-[22%] px-4 py-2.5">EMAIL</th>
+                <th className="w-[16%] px-4 py-2.5">PHONE</th>
+                <th className="w-[10%] px-4 py-2.5 text-right">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1265,16 +1415,24 @@ export default function ExportSection({
                       isMember: Boolean(rec.familyHeadId && rec.familyHeadId !== rec.id),
                       depth: 0,
                     }))
-                  : treeNodes.flatMap(({ head, branchRows }) =>
-                      branchRows
-                        .filter((row) => row.depth === 0 || expandedFamilyHeadId === head.id)
-                        .map((row) => ({
-                          rec: row.rec,
-                          idx: row.idx,
-                          isMember: row.depth > 0,
-                          depth: row.depth,
-                        }))
-                    )
+                  : (() => {
+                      const matchedIds = new Set(filteredRecords.map((r) => r.id))
+                      return treeNodes.flatMap(({ head, branchRows }) =>
+                        branchRows
+                          .filter(
+                            (row) =>
+                              row.depth === 0 ||
+                              expandedFamilyHeadId === head.id ||
+                              (Boolean(searchQuery.trim()) && matchedIds.has(row.rec.id))
+                          )
+                          .map((row) => ({
+                            rec: row.rec,
+                            idx: row.idx,
+                            isMember: row.depth > 0,
+                            depth: row.depth,
+                          }))
+                      )
+                    })()
                 const sortedRows =
                   nameSortDir === null
                     ? flatRows
@@ -1311,86 +1469,82 @@ export default function ExportSection({
                       setExpandedCustomerId((curr) => (curr === rec.id ? null : rec.id))
                     }
                   }
+                  const rowTheme =
+                    depth === 0
+                      ? isHeadExpanded
+                        ? 'border-l-4 border-l-[#2474E5] bg-blue-50/40 hover:bg-blue-50/70'
+                        : 'bg-white hover:bg-slate-50/80'
+                      : depth === 1
+                        ? 'border-l-4 border-l-emerald-400 bg-emerald-50/35 hover:bg-emerald-50/70'
+                        : 'border-l-4 border-l-violet-400 bg-violet-50/35 hover:bg-violet-50/70'
+                  const nameTheme =
+                    depth === 0
+                      ? 'font-bold text-[#1D4ED8]'
+                      : depth === 1
+                        ? 'font-semibold text-emerald-700'
+                        : 'font-semibold text-violet-700'
+                  const branchColor =
+                    depth === 1 ? 'text-emerald-500' : 'text-violet-500'
                   return (
                     <Fragment key={rec.id}>
-                      <tr className="transition hover:bg-slate-50/80">
+                      <tr
+                        onClick={handleToggleRow}
+                        className={`cursor-pointer transition ${rowTheme}`}
+                      >
                         <td className="px-4 py-3">
                           <div
                             className="flex flex-wrap items-center gap-2"
-                            style={{ paddingLeft: `${depth * 20}px` }}
+                            style={{ paddingLeft: `${depth * 24}px` }}
                           >
                             {depth > 0 && (
-                              <span className="font-mono text-xs text-slate-400">└─</span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={handleToggleRow}
-                              className="text-left font-medium text-[#2474E5] hover:underline"
-                            >
-                              {fullName}
-                            </button>
-                            {rec.familyRole && (
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  depth === 0
-                                    ? 'bg-blue-100 text-blue-800'
-                                    : 'bg-emerald-100 text-emerald-800'
-                                }`}
-                              >
-                                {depth === 0
-                                  ? 'Family Head'
-                                  : `Member • ${getMemberRelationLabel(rec, records)}`}
+                              <span className={`font-mono text-xs font-bold ${branchColor}`}>
+                                └─
                               </span>
                             )}
+                            <span className={`text-left hover:underline ${nameTheme}`}>
+                              {fullName}
+                            </span>
                           </div>
                         </td>
                         <td className="px-4 py-3 text-slate-700">
                           {rec.company_name || '—'}
                         </td>
                         <td className="px-4 py-3 text-slate-700">
-                          {rec.email_address || '—'}
+                          {isSuperAdmin ? rec.email_address || '—' : maskEmail(rec.email_address)}
                         </td>
                         <td className="px-4 py-3 text-slate-700">
-                          {rec.phone_number || '—'}
+                          {isSuperAdmin ? rec.phone_number || '—' : maskPhone(rec.phone_number)}
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {onAddFamilyMember && (depth === 0 || HEAD_ROLES.has(rec.familyRole)) && (
-                              <button
-                                type="button"
-                                onClick={() => onAddFamilyMember(rec)}
-                                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#2474E5] hover:bg-blue-100"
-                                title="Add Family Member under this Family Head"
-                              >
-                                <Plus className="h-3 w-3" />
-                                <span>Add</span>
-                              </button>
-                            )}
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end">
                             <button
                               type="button"
-                              onClick={handleToggleRow}
-                              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                const rect = e.currentTarget.getBoundingClientRect()
+                                setOpenActionMenu((curr) =>
+                                  curr?.rec?.id === rec.id
+                                    ? null
+                                    : {
+                                        rec,
+                                        top:
+                                          rect.bottom + 170 > window.innerHeight
+                                            ? Math.max(8, rect.top - 165)
+                                            : rect.bottom + 6,
+                                        right: Math.max(8, window.innerWidth - rect.right),
+                                      }
+                                )
+                              }}
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                                openActionMenu?.rec?.id === rec.id
+                                  ? 'border-blue-200 bg-blue-50 text-[#1d4ed8] shadow-2xs'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                              }`}
+                              title="Actions"
+                              aria-label="Actions"
                             >
-                              {isRowOpen || isHeadExpanded ? 'Hide' : 'View'}
+                              <MoreVertical className="h-4 w-4" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => onEditRecord(rec)}
-                              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-blue-600"
-                              title="Edit record"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            {onDeleteRecord && (
-                              <button
-                                type="button"
-                                onClick={() => onDeleteRecord(rec.id)}
-                                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-red-600"
-                                title="Remove record"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
                           </div>
                         </td>
                       </tr>
@@ -1428,6 +1582,8 @@ export default function ExportSection({
                               onDeleteRecord={onDeleteRecord}
                               onAttachPassportMedia={onAttachPassportMedia}
                               onLoadRecordMedia={onLoadRecordMedia}
+                              onAddFamilyMember={onAddFamilyMember}
+                              isSuperAdmin={isSuperAdmin}
                             />
                           </td>
                         </tr>
@@ -1439,6 +1595,257 @@ export default function ExportSection({
             </tbody>
           </table>
         </div>
+      )}
+
+      {moveTargetRec && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          onClick={() => setMoveTargetRec(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h4 className="text-sm font-bold text-slate-900">
+              Move Under Family Head
+            </h4>
+            <p className="mt-1 text-xs text-slate-600">
+              Search and select the Family Head to move{' '}
+              <strong>
+                {[moveTargetRec.title, moveTargetRec.first_name, moveTargetRec.last_name]
+                  .filter(Boolean)
+                  .join(' ')}
+              </strong>{' '}
+              under:
+            </p>
+
+            {!moveConfirmStep ? (
+              <>
+                <div className="relative mt-3">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={moveSearchQuery}
+                    onChange={(e) => setMoveSearchQuery(e.target.value)}
+                    placeholder="Search family head by name or passport no..."
+                    autoFocus
+                    className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  />
+                </div>
+
+                {moveSearchQuery.trim() ? (
+                  <div className="mt-2 max-h-44 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                    {(() => {
+                      const q = moveSearchQuery.trim().toLowerCase()
+                      const matches = (records || []).filter((r) => {
+                        if (r.id === moveTargetRec.id) return false
+                        const isHead =
+                          !r.familyHeadId || r.familyHeadId === r.id || r.familyRole === 'Head'
+                        if (!isHead) return false
+                        const text = [r.title, r.first_name, r.last_name, r.passport_number]
+                          .filter(Boolean)
+                          .join(' ')
+                          .toLowerCase()
+                        return text.includes(q)
+                      })
+                      if (matches.length === 0) {
+                        return (
+                          <p className="px-3 py-3 text-center text-xs text-slate-400">
+                            No matching Family Head found.
+                          </p>
+                        )
+                      }
+                      return matches.map((r) => {
+                        const label = [r.title, r.first_name, r.last_name]
+                          .filter(Boolean)
+                          .join(' ')
+                        const isSelected = moveHeadId === r.id
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              setMoveHeadId(r.id)
+                              setMoveConfirmStep(true)
+                            }}
+                            className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-blue-50 ${
+                              isSelected ? 'bg-blue-50 font-semibold text-[#2474E5]' : 'text-slate-700'
+                            }`}
+                          >
+                            <span>{label}</span>
+                            {r.passport_number && (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                {r.passport_number}
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })
+                    })()}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-400">
+                    Type a name or passport number above to find a Family Head.
+                  </p>
+                )}
+
+                <div className="mt-4 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoveHeadId('')
+                      setMoveConfirmStep(true)
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Make Standalone
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMoveTargetRec(null)}
+                    className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-slate-800">
+                  {moveHeadId ? (
+                    (() => {
+                      const targetHead = (records || []).find((r) => r.id === moveHeadId)
+                      const headName = targetHead
+                        ? [targetHead.title, targetHead.first_name, targetHead.last_name]
+                            .filter(Boolean)
+                            .join(' ')
+                        : 'Selected Family Head'
+                      return (
+                        <span>
+                          Verify move: Place{' '}
+                          <strong>
+                            {[moveTargetRec.title, moveTargetRec.first_name, moveTargetRec.last_name]
+                              .filter(Boolean)
+                              .join(' ')}
+                          </strong>{' '}
+                          under <strong>{headName}</strong>?
+                        </span>
+                      )
+                    })()
+                  ) : (
+                    <span>
+                      Verify move: Make{' '}
+                      <strong>
+                        {[moveTargetRec.title, moveTargetRec.first_name, moveTargetRec.last_name]
+                          .filter(Boolean)
+                          .join(' ')}
+                      </strong>{' '}
+                      a standalone Family Head?
+                    </span>
+                  )}
+                </div>
+                <div className="mt-4 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMoveConfirmStep(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMoveToFamily?.(moveTargetRec, moveHeadId)
+                      setMoveTargetRec(null)
+                      setMoveConfirmStep(false)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Confirm Move</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {openActionMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setOpenActionMenu(null)}
+          />
+          <div
+            style={{ top: openActionMenu.top, right: openActionMenu.right }}
+            className="animate-three-dots-menu fixed z-50 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-xs text-slate-700 shadow-xl"
+          >
+            {onAddFamilyMember && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = openActionMenu.rec
+                  setOpenActionMenu(null)
+                  onAddFamilyMember(target)
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                <Plus className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Add Family Member</span>
+              </button>
+            )}
+            {onMoveToFamily && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = openActionMenu.rec
+                  setOpenActionMenu(null)
+                  setMoveTargetRec(target)
+                  setMoveSearchQuery('')
+                  setMoveConfirmStep(false)
+                  setMoveHeadId(
+                    target.familyHeadId && target.familyHeadId !== target.id
+                      ? target.familyHeadId
+                      : ''
+                  )
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                <Users className="h-3.5 w-3.5 text-blue-600" />
+                <span>Move Under Family</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const target = openActionMenu.rec
+                setOpenActionMenu(null)
+                onEditRecord(target)
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-slate-500" />
+              <span>Edit</span>
+            </button>
+            {onDeleteRecord && (
+              <>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = openActionMenu.rec
+                    setOpenActionMenu(null)
+                    onDeleteRecord(target.id)
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-medium text-red-600 transition hover:bg-red-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+          </div>
+        </>
       )}
     </section>
   )

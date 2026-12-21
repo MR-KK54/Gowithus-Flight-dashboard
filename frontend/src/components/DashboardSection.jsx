@@ -51,12 +51,10 @@ function parseDdmmyyyy(val) {
 }
 
 const VISA_STATUS_LIST = [
-  'Document Received',
-  'In Review',
-  'Submitted',
-  'Processing in Embassy',
+  'Application Received and In Review',
+  'Pending',
+  'Submitted to Embassy and Under Processing',
   'Approved',
-  'Ready for Collection',
   'Rejected',
 ]
 
@@ -91,6 +89,7 @@ export default function DashboardSection({
   records,
   travelEvents = [],
   tourEvents = [],
+  hotelEvents = [],
   visaRecords = [],
   boardingStages = {},
   companyProfile = { companyName: 'Go With Us Holidays', logoUrl: '/gowithus-logo.png' },
@@ -103,6 +102,7 @@ export default function DashboardSection({
   onViewTravelCalendar,
   onViewTourCalendar,
   onViewVisa,
+  acknowledgedFlightAlerts = [],
 }) {
   const [subTab, setSubTab] = useState('dashboard')
   const [isCheckingFlights, setIsCheckingFlights] = useState(false)
@@ -190,7 +190,8 @@ export default function DashboardSection({
       const retDt = ev.return_date ? parseDdmmyyyy(ev.return_date) : null
       if (dt && dt >= now && dt <= sevenDaysOut) {
         presentAndFutureTrips.push(ev)
-      } else if (retDt && retDt >= now && retDt <= sevenDaysOut) {
+      }
+      if (retDt && retDt >= now && retDt <= sevenDaysOut) {
         presentAndFutureTrips.push({
           ...ev,
           id: `${ev.id}-return`,
@@ -205,13 +206,11 @@ export default function DashboardSection({
       }
     }
 
-    const upcomingTrips = [...presentAndFutureTrips]
-      .sort((a, b) => {
-        const da = parseDdmmyyyy(a.travel_date)?.getTime() || 0
-        const db = parseDdmmyyyy(b.travel_date)?.getTime() || 0
-        return da - db
-      })
-      .slice(0, 5)
+    const upcomingTrips = [...presentAndFutureTrips].sort((a, b) => {
+      const da = parseDdmmyyyy(a.travel_date)?.getTime() || 0
+      const db = parseDdmmyyyy(b.travel_date)?.getTime() || 0
+      return da - db
+    })
 
     const presentAndFutureTours = (tourEvents || [])
       .filter((ev) => {
@@ -316,12 +315,10 @@ export default function DashboardSection({
     }
 
     const VISA_COLORS = {
-      'Document Received': '#3B82F6',
-      'In Review': '#F59E0B',
-      Submitted: '#8B5CF6',
-      'Processing in Embassy': '#06B6D4',
+      'Application Received and In Review': '#3B82F6',
+      Pending: '#F59E0B',
+      'Submitted to Embassy and Under Processing': '#06B6D4',
       Approved: '#10B981',
-      'Ready for Collection': '#22C55E',
       Rejected: '#EF4444',
     }
     const visaTotal = (visaRecords || []).length
@@ -330,6 +327,13 @@ export default function DashboardSection({
       count: visaCounts[st] || 0,
       color: VISA_COLORS[st] || '#64748B',
     }))
+
+    const presentAndFutureHotels = (hotelEvents || []).filter((h) => {
+      const ci = parseDdmmyyyy(h.check_in || h.travel_date)
+      const co = h.check_out || h.return_date ? parseDdmmyyyy(h.check_out || h.return_date) : null
+      if (!ci && !co) return true
+      return (ci && ci >= now) || (co && co >= now)
+    })
 
     return {
       currentMonthName,
@@ -340,6 +344,7 @@ export default function DashboardSection({
       upcomingTours,
       upcomingTripsCount: presentAndFutureTrips.length,
       activeToursCount: presentAndFutureTours.length,
+      activeHotelsCount: presentAndFutureHotels.length,
       dueForTimingCheck,
       boardingPassAlerts,
       visaCounts,
@@ -347,7 +352,7 @@ export default function DashboardSection({
       visaSegments,
       monthlySeries,
     }
-  }, [records, travelEvents, tourEvents, visaRecords])
+  }, [records, travelEvents, tourEvents, hotelEvents, visaRecords])
 
   useEffect(() => {
     if (analytics.upcomingTrips.length === 0) return undefined
@@ -492,19 +497,6 @@ export default function DashboardSection({
           <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
               <h3 className="text-sm font-bold text-slate-800">Passport &amp; Birthday Watchlist</h3>
-              <button
-                type="button"
-                onClick={() =>
-                  analytics.expiringWithinSixMonths.length === 0 &&
-                  analytics.birthdaysThisMonth.length > 0
-                    ? onViewBirthdays?.()
-                    : onViewExpiring?.('within6m')
-                }
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2474E5] hover:underline"
-              >
-                <span>View All</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -556,6 +548,9 @@ export default function DashboardSection({
                 <h3 className="text-sm font-bold text-slate-800">
                   Travel Calendar
                 </h3>
+                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
+                  Within 7 Days
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {analytics.upcomingTrips.length > 0 && (
@@ -596,7 +591,15 @@ export default function DashboardSection({
               </div>
             </div>
 
-            {analytics.upcomingTrips.some((ev) => liveFlightMap[ev.id]?.changed) && (
+            {analytics.upcomingTrips.some((ev) => {
+              const live = liveFlightMap[ev.id]
+              if (!live?.changed) return false
+              const baseId = String(ev.id).replace(/-return$/, '')
+              const alertKey = `${baseId}:${live.message || ''}`
+              return !acknowledgedFlightAlerts.some((item) =>
+                typeof item === 'string' ? item === alertKey : item?.key === alertKey
+              )
+            }) && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50/90 px-3 py-2 text-xs text-red-900">
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
@@ -610,7 +613,7 @@ export default function DashboardSection({
             {analytics.upcomingTrips.length === 0 ? (
               <div className="py-8 text-center">
                 <p className="text-xs text-slate-400">
-                  No present or upcoming flights scheduled.
+                  No flights scheduled within the next 7 days.
                 </p>
                 <button
                   type="button"
@@ -625,6 +628,15 @@ export default function DashboardSection({
               <div className="divide-y divide-slate-100">
                 {analytics.upcomingTrips.map((ev) => {
                   const live = liveFlightMap[ev.id]
+                  const baseId = String(ev.id).replace(/-return$/, '')
+                  const alertKey = live?.changed ? `${baseId}:${live.message || ''}` : ''
+                  const ackEntry = alertKey
+                    ? acknowledgedFlightAlerts.find((item) =>
+                        typeof item === 'string' ? item === alertKey : item?.key === alertKey
+                      )
+                    : null
+                  const isAcknowledged = Boolean(ackEntry)
+                  const ackBy = typeof ackEntry === 'object' ? ackEntry?.by : ''
                   return (
                     <div
                       key={ev.id}
@@ -656,7 +668,15 @@ export default function DashboardSection({
                             {ev.departure_time ? ` • ${ev.departure_time}` : ''}
                             {ev.arrival_time ? `–${ev.arrival_time}` : ''}
                           </span>
-                          {live && live.changed ? (
+                          {live && live.changed && isAcknowledged ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                              <span>{ackBy ? `Acknowledged (${ackBy})` : 'Acknowledged'}</span>
+                              {(live.live_date || live.live_departure_time) &&
+                                ` • ${live.live_date || ev.travel_date}${
+                                  live.live_departure_time ? ` ${live.live_departure_time}` : ''
+                                }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
+                            </span>
+                          ) : live && live.changed ? (
                             <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 font-bold text-red-700">
                               <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
                               <span>
@@ -687,7 +707,7 @@ export default function DashboardSection({
                           ) : null}
                         </div>
 
-                        {live && live.changed && live.message && (
+                        {live && live.changed && !isAcknowledged && live.message && (
                           <p className="text-[11px] font-semibold text-red-700">
                             {live.message}
                           </p>
@@ -917,13 +937,13 @@ export default function DashboardSection({
 
             <div className="flex flex-col justify-between divide-y divide-slate-100 border-t border-slate-100 pt-2 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
               <div className="flex items-center justify-between py-2">
-                <span className="text-xs text-slate-500">Total Customers</span>
+                <span className="text-xs text-slate-500">Hotel Bookings</span>
                 <button
                   type="button"
-                  onClick={() => onNavigate?.('customers')}
-                  className="text-base font-extrabold text-slate-900 hover:text-[#2474E5]"
+                  onClick={() => onNavigate?.('hotel')}
+                  className="text-base font-extrabold text-indigo-600 hover:text-[#2474E5]"
                 >
-                  {(records || []).length}
+                  {analytics.activeHotelsCount}
                 </button>
               </div>
               <div className="flex items-center justify-between py-2">

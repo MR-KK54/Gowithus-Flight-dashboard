@@ -42,20 +42,44 @@ def get_ocr() -> RapidOCR:
     return _OCR_INSTANCE
 
 
-def _run_rapidocr(img: np.ndarray) -> List[Tuple[str, float, float]]:
-    """Run RapidOCR and return list of (text, confidence, y_center_norm) sorted top-to-bottom."""
+def _run_rapidocr_with_orient(img: np.ndarray) -> Tuple[List[Tuple[str, float, float]], float, Optional[float]]:
+    """Run RapidOCR and return (items, horizontal_box_ratio, mrz_y_center)."""
     ocr = get_ocr()
     h = max(1, img.shape[0])
     result, _ = ocr(img)
     if not result:
-        return []
+        return [], 0.5, None
     items: List[Tuple[str, float, float]] = []
+    horiz_count = 0
+    total_multi = 0
+    mrz_ys: List[float] = []
     for entry in result:
         box, text, score = entry[0], entry[1], float(entry[2])
+        t = (text or "").strip()
+        if not t:
+            continue
         y_center = sum(pt[1] for pt in box) / (4.0 * h)
-        if text and text.strip():
-            items.append((text.strip(), score, y_center))
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        dx = max(xs) - min(xs)
+        dy = max(ys) - min(ys)
+        if len(t) >= 4:
+            total_multi += 1
+            if dx > dy * 1.15:
+                horiz_count += 1
+        up_t = t.upper()
+        if "<<" in up_t or up_t.startswith("P<"):
+            mrz_ys.append(y_center)
+        items.append((t, score, y_center))
     items.sort(key=lambda it: it[2])
+    horiz_ratio = (horiz_count / total_multi) if total_multi > 0 else 0.5
+    mrz_y = (sum(mrz_ys) / len(mrz_ys)) if mrz_ys else None
+    return items, horiz_ratio, mrz_y
+
+
+def _run_rapidocr(img: np.ndarray) -> List[Tuple[str, float, float]]:
+    """Run RapidOCR and return list of (text, confidence, y_center_norm) sorted top-to-bottom."""
+    items, _, _ = _run_rapidocr_with_orient(img)
     return items
 
 
@@ -318,43 +342,84 @@ def _classify_page(items: List[Tuple[str, float, float]], mrz: MRZResult) -> str
     return "bio_page"
 
 
-def _auto_orient_and_ocr(img: np.ndarray, auto_orient: bool) -> Tuple[np.ndarray, List[Tuple[str, float, float]], MRZResult]:
-    """Run OCR and if needed test 90/180/270 rotations to find the upright passport."""
-    best_img = img
-    best_items = _run_rapidocr(img)
-    best_mrz = extract_and_parse_mrz([t for t, _, _ in best_items])
-
-    if not auto_orient or best_mrz.found:
-        return best_img, best_items, best_mrz
-
-    best_score = sum(c for _, c, _ in best_items) / max(1, len(best_items))
-    has_add_kw = any(
-        k in t.upper()
-        for t, _, _ in best_items
-        for k in ("FATHER", "MOTHER", "ADDRESS", "FILE NO")
+def _downscale_for_orient(img: np.ndarray, max_dim: int = 900) -> np.ndarray:
+    """Return a lightweight copy (max dimension <= max_dim) for fast orientation detection."""
+    h, w = img.shape[:2]
+    longest = max(h, w)
+    if longest <= max_dim:
+        return img
+    scale = max_dim / float(longest)
+    return cv2.resize(
+        img,
+        (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+        interpolation=cv2.INTER_AREA,
     )
-    if len(best_items) >= 4 and best_score >= 0.85 and has_add_kw:
-        return best_img, best_items, best_mrz
-    for angle in (180, 90, 270):
-        rotated = rotate_image(img, angle)
-        items = _run_rapidocr(rotated)
-        mrz = extract_and_parse_mrz([t for t, _, _ in items])
-        if mrz.found:
-            return rotated, items, mrz
-        avg_conf = sum(c for _, c, _ in items) / max(1, len(items))
-        has_kw = any(
-            k in t.upper()
-            for t, _, _ in items
-            for k in ("PASSPORT", "FATHER", "MOTHER", "ADDRESS", "FILE NO")
-        )
-        score = avg_conf + (0.25 if has_kw else 0.0)
-        if score > best_score and len(items) >= 3:
-            best_score = score
-            best_img = rotated
-            best_items = items
-            best_mrz = mrz
 
-    return best_img, best_items, best_mrz
+
+def _auto_orient_and_ocr(img: np.ndarray, auto_orient: bool) -> Tuple[np.ndarray, List[Tuple[str, float, float]], MRZResult]:
+    """Fast orientation detection on <=900px thumbnail, then single full-res OCR on upright image."""
+    if not auto_orient:
+        items = _run_rapidocr(img)
+        mrz = extract_and_parse_mrz([t for t, _, _ in items])
+        return img, items, mrz
+
+    probe = _downscale_for_orient(img, max_dim=900)
+    p_items, p_horiz, p_mrz_y = _run_rapidocr_with_orient(probe)
+    p_mrz = extract_and_parse_mrz([t for t, _, _ in p_items])
+
+    p_avg = sum(c for _, c, _ in p_items) / max(1, len(p_items))
+    has_add_kw_0 = any(
+        k in t.upper()
+        for t, _, _ in p_items
+        for k in ("FATHER", "MOTHER", "ADDRESS", "FILE NO", "OLD PASSPORT")
+    )
+
+    winning_angle = 0
+    if not (
+        (p_mrz.found and p_horiz >= 0.6 and (p_mrz_y is None or p_mrz_y >= 0.45))
+        or (len(p_items) >= 3 and p_avg >= 0.65 and has_add_kw_0 and p_horiz >= 0.6)
+    ):
+        has_kw_0 = any(
+            k in t.upper()
+            for t, _, _ in p_items
+            for k in ("PASSPORT", "REPUBLIC", "FATHER", "MOTHER", "ADDRESS", "FILE NO", "OLD PASSPORT")
+        )
+        best_score = (
+            p_avg
+            + (0.25 if has_kw_0 else 0.0)
+            + (0.35 * p_horiz)
+            + (0.20 if p_mrz.found else 0.0)
+        )
+        for angle in (90, 270, 180):
+            rot_probe = rotate_image(probe, angle)
+            items, horiz_ratio, mrz_y = _run_rapidocr_with_orient(rot_probe)
+            mrz = extract_and_parse_mrz([t for t, _, _ in items])
+            if mrz.found and horiz_ratio >= 0.6 and (mrz_y is None or mrz_y >= 0.45):
+                winning_angle = angle
+                break
+            avg_conf = sum(c for _, c, _ in items) / max(1, len(items))
+            has_kw = any(
+                k in t.upper()
+                for t, _, _ in items
+                for k in ("PASSPORT", "REPUBLIC", "FATHER", "MOTHER", "ADDRESS", "FILE NO", "OLD PASSPORT")
+            )
+            score = (
+                avg_conf
+                + (0.25 if has_kw else 0.0)
+                + (0.35 * horiz_ratio)
+                + (0.20 if mrz.found else 0.0)
+            )
+            if score > best_score and len(items) >= 3:
+                best_score = score
+                winning_angle = angle
+
+    final_img = img if winning_angle == 0 else rotate_image(img, winning_angle)
+    # Reuse probe OCR if image was already <=900px and angle was 0; otherwise run full-res OCR once
+    if winning_angle == 0 and probe is img:
+        return final_img, p_items, p_mrz
+    final_items = _run_rapidocr(final_img)
+    final_mrz = extract_and_parse_mrz([t for t, _, _ in final_items])
+    return final_img, final_items, final_mrz
 
 
 def process_passport_image(

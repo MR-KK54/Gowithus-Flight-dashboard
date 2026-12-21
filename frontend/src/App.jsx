@@ -14,6 +14,7 @@ import {
   FileCheck2,
   FileText,
   FileUp,
+  Hotel,
   Layers,
   LayoutDashboard,
   Loader2,
@@ -34,6 +35,7 @@ import DashboardSection from './components/DashboardSection'
 import ExpiringDetailsSection from './components/ExpiringDetailsSection'
 import ExportSection, { formatMainDetailsAsText } from './components/ExportSection'
 import FlightReportSection from './components/FlightReportSection'
+import HotelCalendarSection from './components/HotelCalendarSection'
 import LoginScreen from './components/LoginScreen'
 import NewCustomerSection from './components/NewCustomerSection'
 import ScanPassportModal, { EMPTY_FIELDS } from './components/ScanPassportModal'
@@ -226,6 +228,7 @@ function checkFamilyMatch(fields, head) {
 
 const STORAGE_KEY = 'gowithus_stored_passports'
 const TRAVEL_STORAGE_KEY = 'gowithus_travel_events'
+const ACK_FLIGHT_ALERTS_KEY = 'gowithus_ack_flight_alerts'
 const VISA_STORAGE_KEY = 'gowithus_visa_records'
 const COMPANY_PROFILE_KEY = 'gowithus_company_profile'
 const DEFAULT_COMPANY_PROFILE = {
@@ -241,6 +244,7 @@ const SEARCH_SCOPES = [
   { id: 'new_customer', label: 'New Customer', tab: 'new_customer' },
   { id: 'plan', label: 'Air Ticket', tab: 'plan' },
   { id: 'tour_calendar', label: 'Tour Calendar', tab: 'tour_calendar' },
+  { id: 'hotel', label: 'Hotel', tab: 'hotel' },
   { id: 'visa', label: 'Visa', tab: 'visa' },
   { id: 'travel', label: 'Travel Calendar', tab: 'travel' },
   { id: 'boarding_pass', label: 'Boarding Pass', tab: 'boarding_pass' },
@@ -248,6 +252,7 @@ const SEARCH_SCOPES = [
 ]
 const BOARDING_STORAGE_KEY = 'gowithus_boarding_stages_v1'
 const TOUR_STORAGE_KEY = 'gowithus_tour_events_v1'
+const HOTEL_STORAGE_KEY = 'gowithus_hotel_events_v1'
 
 function getUserStorageKey(userId, key) {
   return `gowithus_user_${userId}_${key}`
@@ -310,6 +315,7 @@ const VALID_TABS = new Set([
   'birthdays',
   'travel',
   'tour_calendar',
+  'hotel',
   'plan',
   'visa',
   'visa_stage',
@@ -346,6 +352,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
   const [expiringFilter, setExpiringFilter] = useState('within6m')
   const [visaStatusFilter, setVisaStatusFilter] = useState('ALL')
   const [visaOpenAdd, setVisaOpenAdd] = useState(false)
+  const [visaResetKey, setVisaResetKey] = useState(0)
   const [initialViewingTravel, setInitialViewingTravel] = useState(null)
   const [initialViewingVisa, setInitialViewingVisa] = useState(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -375,6 +382,11 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
   const [searchScope, setSearchScope] = useState(SEARCH_SCOPES[0])
   const [isSearchScopeOpen, setIsSearchScopeOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
+  const [customerSearchTarget, setCustomerSearchTarget] = useState({
+    query: '',
+    customerId: null,
+    ts: 0,
+  })
   const searchInputRef = useRef(null)
 
   useEffect(() => {
@@ -429,6 +441,38 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
   )
   const [flightAlerts, setFlightAlerts] = useState([])
   const sentFlightAlertsRef = useRef(new Set())
+  const [acknowledgedFlightAlerts, setAcknowledgedFlightAlerts] = useState(() =>
+    readUserStorage(userId, ACK_FLIGHT_ALERTS_KEY, [])
+  )
+  const acknowledgedFlightAlertsRef = useRef(acknowledgedFlightAlerts)
+  useEffect(() => {
+    acknowledgedFlightAlertsRef.current = acknowledgedFlightAlerts
+    try {
+      localStorage.setItem(
+        getUserStorageKey(userId, ACK_FLIGHT_ALERTS_KEY),
+        JSON.stringify(acknowledgedFlightAlerts)
+      )
+    } catch {
+      // ignore quota errors
+    }
+  }, [userId, acknowledgedFlightAlerts])
+
+  const handleAcknowledgeFlightAlert = (alertKey, acknowledgedBy = '') => {
+    if (!alertKey) return
+    const byName = (acknowledgedBy || '').trim()
+    setAcknowledgedFlightAlerts((prev) => {
+      const exists = prev.some((item) =>
+        typeof item === 'string' ? item === alertKey : item?.key === alertKey
+      )
+      if (exists) return prev
+      return [
+        ...prev,
+        { key: alertKey, by: byName, at: new Date().toISOString() },
+      ]
+    })
+    setFlightAlerts((prev) => prev.filter((a) => a.key !== alertKey))
+    showToast(byName ? `Flight delay acknowledged by ${byName}.` : 'Flight delay acknowledged.')
+  }
   const [boardingStages, setBoardingStages] = useState(() =>
     readUserStorage(userId, BOARDING_STORAGE_KEY, {})
   )
@@ -436,6 +480,34 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     readUserStorage(userId, TOUR_STORAGE_KEY, [])
   )
   const [tourOpenAdd, setTourOpenAdd] = useState(false)
+  const [hotelEvents, setHotelEvents] = useState(() =>
+    readUserStorage(userId, HOTEL_STORAGE_KEY, [])
+  )
+  const [hotelOpenAdd, setHotelOpenAdd] = useState(false)
+  const [travelOpenAdd, setTravelOpenAdd] = useState(false)
+  const [editingCustomerRecord, setEditingCustomerRecord] = useState(null)
+  const [newCustomerFamilyHead, setNewCustomerFamilyHead] = useState(null)
+  const [hasNewCustomerDraft, setHasNewCustomerDraft] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('gowithus_new_customer_draft_v1'))
+    } catch {
+      return false
+    }
+  })
+  const [hasTicketDraft, setHasTicketDraft] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('gowithus_new_ticket_draft_v1'))
+    } catch {
+      return false
+    }
+  })
+  const [hasVisaDraft, setHasVisaDraft] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('gowithus_new_visa_draft_v1'))
+    } catch {
+      return false
+    }
+  })
 
   useEffect(() => {
     try {
@@ -447,6 +519,17 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
       // Ignore storage quota errors
     }
   }, [userId, tourEvents])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        getUserStorageKey(userId, HOTEL_STORAGE_KEY),
+        JSON.stringify(hotelEvents)
+      )
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [userId, hotelEvents])
 
   useEffect(() => {
     try {
@@ -619,6 +702,13 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
           const ev = withFlights.find((t) => t.id === r.id)
           if (!ev) continue
           const alertKey = `${ev.id}:${r.message}`
+          if (
+            acknowledgedFlightAlertsRef.current.some((item) =>
+              typeof item === 'string' ? item === alertKey : item?.key === alertKey
+            )
+          ) {
+            continue
+          }
 
           setFlightAlerts((prev) => {
             if (prev.some((a) => a.key === alertKey)) return prev
@@ -1342,67 +1432,27 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     setActiveId(remaining.length > 0 ? remaining[0].id : null)
   }
 
-  const handleEditRecord = (rec) => {
-    setActiveTab('upload')
-    const editId = makeId()
-    const item = {
-      id: editId,
-      editingRecordId: rec.id,
-      file: null,
-      filename: `${rec.first_name || 'Passenger'} ${rec.last_name || ''}`.trim(),
-      previewUrl: rec.passport_preview || rec.passport_photo || rec.photo_url || '',
-      fields: {
-        title: rec.title || '',
-        first_name: rec.first_name || '',
-        last_name: rec.last_name || '',
-        date_of_birth: rec.date_of_birth || '',
-        nationality: rec.nationality || '',
-        passport_number: rec.passport_number || '',
-        issue_date: rec.issue_date || '',
-        expiry_date: rec.expiry_date || '',
-        issue_country: rec.issue_country || '',
-        company_name: rec.company_name || '',
-        phone_number: rec.phone_number || '',
-        email_address: rec.email_address || '',
-        address: rec.address || '',
-        passport_photo: rec.passport_photo || '',
-        familyRole: rec.familyRole || '',
-        familyHeadId: rec.familyHeadId || '',
-        familyHeadName: rec.familyHeadName || '',
-      },
-      fieldStatus: {},
-      warnings: [],
-      mrzFound: true,
-      overallConfidence: null,
-      pageIndex: 0,
-      pageCount: 1,
-      rotation: 0,
-      enhance: true,
-    }
-    setQueue((prev) => [item, ...prev])
-    setActiveId(editId)
-    setActiveTab('upload')
+  const handleEditRecord = async (rec) => {
+    setEditingCustomerRecord(rec)
+    setActiveTab('new_customer')
     window.scrollTo({ top: 0, behavior: 'smooth' })
-    if (!rec.passport_preview && !rec.passport_photo && isSupabaseConfigured) {
-      fetchPassportRecordMedia(rec.id)
-        .then((media) => {
-          if (!media.passport_preview && !media.passport_photo) return
-          setQueue((prev) =>
-            prev.map((it) =>
-              it.id === editId
-                ? {
-                    ...it,
-                    previewUrl: it.previewUrl || media.passport_preview || media.passport_photo || '',
-                    fields: {
-                      ...it.fields,
-                      passport_photo: it.fields.passport_photo || media.passport_photo || '',
-                    },
-                  }
-                : it
-            )
+    if ((!rec.passport_preview || !rec.passport_photo) && isSupabaseConfigured) {
+      try {
+        const media = await fetchPassportRecordMedia(rec.id)
+        if (media && (media.passport_preview || media.passport_photo)) {
+          setEditingCustomerRecord((prev) =>
+            prev && prev.id === rec.id
+              ? {
+                  ...prev,
+                  passport_preview: prev.passport_preview || media.passport_preview || '',
+                  passport_photo: prev.passport_photo || media.passport_photo || '',
+                }
+              : prev
           )
-        })
-        .catch(() => {})
+        }
+      } catch {
+        // ignore media load error
+      }
     }
   }
 
@@ -1505,7 +1555,27 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
   }
 
   return (
-    <div className="min-h-screen bg-[#F3F8FD] text-slate-900">
+    <div
+      className={`min-h-screen bg-[#F3F8FD] text-slate-900 ${!isSuperAdmin ? 'select-none' : ''}`}
+      onCopy={!isSuperAdmin ? (e) => { e.preventDefault(); showToast('Copying is disabled for Staff accounts.', 'error') } : undefined}
+      onCut={!isSuperAdmin ? (e) => e.preventDefault() : undefined}
+      onContextMenu={!isSuperAdmin ? (e) => e.preventDefault() : undefined}
+    >
+      {!isSuperAdmin && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 flex flex-wrap items-center justify-around gap-16 overflow-hidden opacity-[0.06]"
+        >
+          {Array.from({ length: 12 }).map((_, idx) => (
+            <span
+              key={idx}
+              className="-rotate-24 whitespace-nowrap text-sm font-extrabold tracking-widest text-slate-900"
+            >
+              STAFF • {userEmail || displayUserName}
+            </span>
+          ))}
+        </div>
+      )}
       {/* Toast Notification */}
       {toast && (
         <div
@@ -1567,6 +1637,33 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       setIsSearchScopeOpen(false)
+                      if (searchScope.id === 'customers') {
+                        const q = searchText.trim().toLowerCase()
+                        const matches = q
+                          ? confirmedRecords.filter((r) =>
+                              [
+                                r.title,
+                                r.first_name,
+                                r.last_name,
+                                r.display_name,
+                                r.passport_number,
+                                r.company_name,
+                                r.email_address,
+                                r.phone_number,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                          : []
+                        setCustomerSearchTarget({
+                          query: searchText.trim(),
+                          customerId: matches.length >= 1 ? matches[0].id : null,
+                          ts: Date.now(),
+                        })
+                        setSearchText('')
+                      }
                       setActiveTab(searchScope.tab)
                     } else if (e.key === 'Escape') {
                       setIsSearchScopeOpen(false)
@@ -1575,6 +1672,77 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   }}
                   className="h-full w-52 bg-transparent px-2.5 text-xs text-slate-100 placeholder:text-slate-400 outline-none"
                 />
+
+                {!isSearchScopeOpen &&
+                  searchScope.id === 'customers' &&
+                  searchText.trim().length > 0 && (() => {
+                    const q = searchText.trim().toLowerCase()
+                    const matches = confirmedRecords
+                      .filter((r) =>
+                        [
+                          r.title,
+                          r.first_name,
+                          r.last_name,
+                          r.display_name,
+                          r.passport_number,
+                          r.company_name,
+                          r.email_address,
+                          r.phone_number,
+                        ]
+                          .filter(Boolean)
+                          .join(' ')
+                          .toLowerCase()
+                          .includes(q)
+                      )
+                      .slice(0, 8)
+                    return (
+                      <div className="absolute left-0 top-9 z-50 w-80 overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl">
+                        {matches.length === 0 ? (
+                          <div className="px-3 py-2.5 text-xs text-slate-400">
+                            No matching customers found.
+                          </div>
+                        ) : (
+                          <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                            {matches.map((rec) => {
+                              const fullName = [rec.title, rec.first_name, rec.last_name]
+                                .filter(Boolean)
+                                .join(' ')
+                              return (
+                                <button
+                                  key={rec.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCustomerSearchTarget({
+                                      query: fullName || rec.passport_number || searchText.trim(),
+                                      customerId: rec.id,
+                                      ts: Date.now(),
+                                    })
+                                    setSearchText('')
+                                    setActiveTab('customers')
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-blue-50"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate font-semibold text-slate-900">
+                                      {fullName || 'Unnamed Passenger'}
+                                    </div>
+                                    {rec.company_name && (
+                                      <div className="truncate text-[10px] text-slate-500">
+                                        {rec.company_name}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[11px] font-semibold text-blue-700">
+                                    {rec.passport_number || '—'}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
 
                 {isSearchScopeOpen && (
                   <>
@@ -1878,6 +2046,8 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 <button
                   type="button"
                   onClick={() => {
+                    setEditingCustomerRecord(null)
+                    setNewCustomerFamilyHead(null)
                     setActiveTab('new_customer')
                     setMobileMenuOpen(false)
                   }}
@@ -1904,6 +2074,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   type="button"
                   onClick={() => {
                     setInitialViewingTravel(null)
+                    setTravelOpenAdd(false)
                     setActiveTab('travel')
                     setMobileMenuOpen(false)
                   }}
@@ -1916,6 +2087,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   type="button"
                   onClick={() => {
                     setInitialViewingTravel(null)
+                    setTravelOpenAdd(true)
                     setActiveTab('travel')
                     setMobileMenuOpen(false)
                   }}
@@ -1931,21 +2103,25 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('boarding_pass')
-                  setMobileMenuOpen(false)
-                }}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition ${
-                  activeTab === 'boarding_pass'
-                    ? 'bg-[#2474E5] text-white shadow-xs'
-                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
-                }`}
-              >
-                <Ticket className="h-4 w-4 shrink-0" />
-                <span>Boarding Pass</span>
-              </button>
+              {(activeTab === 'plan' || activeTab === 'travel' || activeTab === 'boarding_pass') && (
+                <div className="ml-4 border-l-2 border-slate-200 pl-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('boarding_pass')
+                      setMobileMenuOpen(false)
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition ${
+                      activeTab === 'boarding_pass'
+                        ? 'bg-[#2474E5] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
+                    }`}
+                  >
+                    <Ticket className="h-3.5 w-3.5 shrink-0" />
+                    <span>Boarding Pass</span>
+                  </button>
+                </div>
+              )}
 
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
@@ -1987,6 +2163,44 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
 
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                  activeTab === 'hotel'
+                    ? 'bg-[#2474E5] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHotelOpenAdd(false)
+                    setActiveTab('hotel')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex flex-1 items-center gap-2.5 text-left"
+                >
+                  <Hotel className="h-4 w-4 shrink-0" />
+                  <span>Hotel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHotelOpenAdd(true)
+                    setActiveTab('hotel')
+                    setMobileMenuOpen(false)
+                  }}
+                  title="Add Hotel"
+                  aria-label="Add Hotel"
+                  className={`flex h-5 w-5 items-center justify-center rounded transition ${
+                    activeTab === 'hotel'
+                      ? 'bg-white/20 text-white hover:bg-white/30'
+                      : 'bg-slate-200/80 text-slate-600 hover:bg-[#2474E5] hover:text-white'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div
+                className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'visa'
                     ? 'bg-[#2474E5] text-white shadow-xs'
                     : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
@@ -1998,6 +2212,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                     setInitialViewingVisa(null)
                     setVisaStatusFilter('ALL')
                     setVisaOpenAdd(false)
+                    setVisaResetKey((k) => k + 1)
                     setActiveTab('visa')
                     setMobileMenuOpen(false)
                   }}
@@ -2057,23 +2272,27 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab('upload')
+                    setActiveTab(hasNewCustomerDraft && queue.length === 0 ? 'new_customer' : 'upload')
                     setMobileMenuOpen(false)
                   }}
                   className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
-                  title="Pending Customers (Uploaded passports waiting confirmation)"
+                  title="Pending Customers (Uploaded / draft passports waiting confirmation)"
                 >
                   <span>P.Cust</span>
-                  <span className="font-bold text-amber-600">{queue.length}</span>
+                  <span className="font-bold text-amber-600">
+                    {queue.length + (hasNewCustomerDraft ? 1 : 0)}
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setInitialViewingTravel(null)
+                    setTravelOpenAdd(false)
                     setActiveTab('travel')
                     setMobileMenuOpen(false)
                   }}
                   className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-slate-600 hover:bg-slate-100"
+                  title="Today's Tickets"
                 >
                   <span>Tickets</span>
                   <span className="font-bold text-[#2474E5]">
@@ -2081,13 +2300,14 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                       travelEvents.filter((ev) => {
                         const todayStart = new Date()
                         todayStart.setHours(0, 0, 0, 0)
+                        const todayMs = todayStart.getTime()
                         const parseD = (s) => {
                           const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((s || '').trim())
-                          return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : null
+                          return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime() : null
                         }
                         const d1 = parseD(ev.travel_date)
                         const d2 = ev.return_date ? parseD(ev.return_date) : null
-                        return (d1 && d1 >= todayStart) || (d2 && d2 >= todayStart)
+                        return d1 === todayMs || d2 === todayMs
                       }).length
                     }
                   </span>
@@ -2095,13 +2315,30 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 <button
                   type="button"
                   onClick={() => {
+                    setInitialViewingTravel(null)
+                    setTravelOpenAdd(true)
+                    setActiveTab('travel')
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
+                  title="Pending Ticket (Auto-saved Air Ticket draft)"
+                >
+                  <span>P.Tkt</span>
+                  <span className="font-bold text-amber-600">
+                    {hasTicketDraft ? 1 : 0}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setInitialViewingVisa(null)
                     setVisaStatusFilter('ALL')
+                    setVisaOpenAdd(hasVisaDraft)
                     setActiveTab('visa')
                     setMobileMenuOpen(false)
                   }}
                   className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
-                  title="Pending Visas"
+                  title="Pending Visas + Visa Draft"
                 >
                   <span>P.Visa</span>
                   <span className="font-bold text-amber-600">
@@ -2114,7 +2351,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                             'Document ready to collect',
                             'Rejected',
                           ].includes(v.status)
-                      ).length
+                      ).length + (hasVisaDraft ? 1 : 0)
                     }
                   </span>
                 </button>
@@ -2244,8 +2481,12 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               records={confirmedRecords}
               travelEvents={travelEvents}
               tourEvents={tourEvents}
+              hotelEvents={hotelEvents}
               visaRecords={visaRecords}
               boardingStages={boardingStages}
+              acknowledgedFlightAlerts={acknowledgedFlightAlerts}
+              onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
+              onDraftChange={setHasTicketDraft}
               companyProfile={companyProfile}
               userName={userName || (userEmail ? userEmail.split('@')[0] : 'User')}
               onNavigate={(tab) => setActiveTab(tab)}
@@ -2287,6 +2528,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
           {activeTab === 'flight_report' && (
             <FlightReportSection
               travelEvents={travelEvents}
+              acknowledgedFlightAlerts={acknowledgedFlightAlerts}
+              onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
+              onDraftChange={setHasTicketDraft}
               onBack={() => setActiveTab('dashboard')}
             />
           )}
@@ -2315,7 +2559,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               initialStatusFilter={visaStatusFilter}
               initialViewingVisa={initialViewingVisa}
               initialOpenAdd={visaOpenAdd}
-              onSaveVisa={async (v, prevStatus, forceSendEmail = false) => {
+              resetTriggerKey={visaResetKey}
+              onDraftChange={setHasVisaDraft}
+              onSaveVisa={async (v, prevStatus, forceSendEmail = 'auto') => {
                 setVisaRecords((prev) => {
                   const exists = prev.some((item) => item.id === v.id)
                   return exists
@@ -2328,12 +2574,22 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                     showToast('Saved locally, but failed to sync visa to Supabase.', 'error')
                   })
                 }
-                if ((forceSendEmail || prevStatus !== v.status) && v.customer_email) {
+                const hasAnyEmail = Boolean(
+                  v.customer_email ||
+                    (Array.isArray(v.group_members) && v.group_members.some((m) => m?.email))
+                )
+                const shouldSend =
+                  forceSendEmail === false || forceSendEmail === 'never'
+                    ? false
+                    : forceSendEmail === true || prevStatus !== v.status
+                if (shouldSend && hasAnyEmail) {
                   try {
                     const resp = await apiFetch('/api/visa/notify-status', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
+                        application_number: v.application_number || '',
+                        vendor_name: v.vendor_name || '',
                         customer_name: v.customer_name,
                         customer_email: v.customer_email || '',
                         passport_number: v.passport_number,
@@ -2345,6 +2601,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                         issue_date: v.issue_date,
                         expiry_date: v.expiry_date,
                         notes: v.notes,
+                        remarks: v.remarks || '',
+                        group_name: v.group_name || '',
+                        group_members: Array.isArray(v.group_members) ? v.group_members : [],
                       }),
                     })
                     const res = await resp.json().catch(() => ({}))
@@ -2395,6 +2654,21 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               events={travelEvents}
               records={confirmedRecords}
               initialViewingEvent={initialViewingTravel}
+              acknowledgedFlightAlerts={acknowledgedFlightAlerts}
+              onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
+              onDraftChange={setHasTicketDraft}
+              onUpdateEvent={(updatedEv) => {
+                setTravelEvents((prev) =>
+                  prev.map((e) => (e.id === updatedEv.id ? { ...e, ...updatedEv } : e))
+                )
+                if (isSupabaseConfigured) {
+                  upsertTravelEvent(updatedEv).catch((err) => {
+                    console.error('Failed to update travel event in Supabase:', err)
+                    showToast('Updated locally, but failed to sync travel event to Supabase.', 'error')
+                  })
+                }
+                showToast('Travel schedule updated.')
+              }}
               onDeleteEvent={
                 isSuperAdmin
                   ? (id) => {
@@ -2452,11 +2726,52 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
             />
           )}
 
+          {/* Hotel Page */}
+          {activeTab === 'hotel' && (
+            <HotelCalendarSection
+              hotels={hotelEvents}
+              records={confirmedRecords}
+              openAddInitially={hotelOpenAdd}
+              onBack={() => setActiveTab('dashboard')}
+              onAddHotel={(h) => {
+                setHotelEvents((prev) => [...prev, h])
+                showToast('Hotel booking added.')
+              }}
+              onUpdateHotel={(updated) => {
+                setHotelEvents((prev) =>
+                  prev.map((h) => (h.id === updated.id ? { ...h, ...updated } : h))
+                )
+                showToast('Hotel booking updated.')
+              }}
+              onDeleteHotel={
+                isSuperAdmin
+                  ? (id) => {
+                      const target = hotelEvents.find((h) => h.id === id)
+                      requestDeleteConfirm(
+                        'Delete Hotel Booking',
+                        `Are you sure you want to delete the hotel booking for "${
+                          target?.passenger_name || 'this guest'
+                        }"?`,
+                        () => {
+                          setHotelEvents((prev) => prev.filter((h) => h.id !== id))
+                          showToast('Hotel booking deleted.')
+                        }
+                      )
+                    }
+                  : undefined
+              }
+            />
+          )}
+
           {/* Travel Calendar Page */}
           {activeTab === 'travel' && (
             <TravelCalendarSection
               events={travelEvents}
               records={confirmedRecords}
+              openAddInitially={travelOpenAdd}
+              acknowledgedFlightAlerts={acknowledgedFlightAlerts}
+              onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
+              onDraftChange={setHasTicketDraft}
               onBack={() => setActiveTab('dashboard')}
               onAddEvent={(ev) => {
                 setTravelEvents((prev) => [...prev, ev])
@@ -2467,6 +2782,18 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   })
                 }
                 showToast('Travel schedule added.')
+              }}
+              onUpdateEvent={(updatedEv) => {
+                setTravelEvents((prev) =>
+                  prev.map((e) => (e.id === updatedEv.id ? { ...e, ...updatedEv } : e))
+                )
+                if (isSupabaseConfigured) {
+                  upsertTravelEvent(updatedEv).catch((err) => {
+                    console.error('Failed to update travel event in Supabase:', err)
+                    showToast('Updated locally, but failed to sync travel event to Supabase.', 'error')
+                  })
+                }
+                showToast('Travel schedule updated.')
               }}
               onDeleteEvent={
                 isSuperAdmin
@@ -2520,21 +2847,58 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
           {/* New Customer Page */}
           {activeTab === 'new_customer' && (
             <NewCustomerSection
-              onBack={() => setActiveTab('customers')}
-              onOpenPassportScanner={() => {
-                setIsUploadExpanded(true)
-                setActiveTab('upload')
+              key={editingCustomerRecord?.id || newCustomerFamilyHead?.id || 'new-customer'}
+              existingCustomers={confirmedRecords}
+              editingRecord={editingCustomerRecord}
+              initialFamilyHead={newCustomerFamilyHead}
+              onBack={() => {
+                setEditingCustomerRecord(null)
+                setNewCustomerFamilyHead(null)
+                setActiveTab('customers')
               }}
-              onSaveCustomer={(newRec) => {
-                setConfirmedRecords((prev) => [newRec, ...prev])
+              onDraftChange={setHasNewCustomerDraft}
+              onSaveCustomer={(newRec, opts) => {
+                const norm = (v) => String(v || '').trim().replace(/\s+/g, ' ').toUpperCase()
+                const newPass = norm(newRec.passport_number)
+                const newName = norm(`${newRec.first_name || ''} ${newRec.last_name || ''}`)
+                const newDob = norm(newRec.date_of_birth)
+                const isDup = confirmedRecords.some((r) => {
+                  if (opts?.isEdit && r.id === newRec.id) return false
+                  const rPass = norm(r.passport_number)
+                  if (newPass && rPass && newPass === rPass) return true
+                  const rName = norm(`${r.first_name || ''} ${r.last_name || ''}`)
+                  const rDob = norm(r.date_of_birth)
+                  return Boolean(
+                    newName &&
+                      rName &&
+                      newName === rName &&
+                      ((newDob && rDob && newDob === rDob) || (!newDob && !rDob))
+                  )
+                })
+                if (isDup) {
+                  showToast('Duplicate customer/passport already exists. Not saved.', 'error')
+                  return
+                }
+                if (opts?.isEdit) {
+                  setConfirmedRecords((prev) =>
+                    prev.map((r) => (r.id === newRec.id ? newRec : r))
+                  )
+                } else {
+                  setConfirmedRecords((prev) => [newRec, ...prev])
+                }
                 if (isSupabaseConfigured) {
                   upsertPassportRecord(newRec).catch((err) => {
                     console.error('Failed to save customer to Supabase:', err)
                     showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
                   })
                 }
-                showToast('Customer added successfully.')
-                setActiveTab('customers')
+                showToast(opts?.isEdit ? 'Customer updated successfully.' : 'Customer added successfully.')
+                if (opts?.isEdit) {
+                  setEditingCustomerRecord(null)
+                }
+                if (!opts?.stayOnPage) {
+                  setActiveTab('customers')
+                }
               }}
             />
           )}
@@ -2873,17 +3237,22 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
           {/* Customer Data List & Export Page */}
           {activeTab === 'customers' && (
             <ExportSection
+              isSuperAdmin={isSuperAdmin}
               records={confirmedRecords}
               travelEvents={travelEvents}
               visaRecords={visaRecords}
+              initialSearchQuery={customerSearchTarget.query}
+              initialExpandedCustomerId={customerSearchTarget.customerId}
+              searchTriggerKey={customerSearchTarget.ts}
               isDownloading={isDownloading}
               copiedId={copiedId}
               onCopyOne={handleCopyOne}
               onCopyAllMain={handleCopyAllMain}
               onDownloadExcel={handleDownloadExcel}
               onScanNew={() => {
-                setIsUploadExpanded(true)
-                setActiveTab('upload')
+                setEditingCustomerRecord(null)
+                setNewCustomerFamilyHead(null)
+                setActiveTab('new_customer')
               }}
               onViewTravel={(ev) => {
                 setInitialViewingTravel(ev)
@@ -2941,20 +3310,50 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 return media
               }}
               onAddFamilyMember={(headRec) => {
-                setFamilyMode(true)
-                setFamilyHead({
+                const headName = [headRec.first_name, headRec.last_name]
+                  .filter(Boolean)
+                  .join(' ')
+                  .trim()
+                setEditingCustomerRecord(null)
+                setNewCustomerFamilyHead({
                   id: headRec.id,
-                  first_name: headRec.first_name,
-                  last_name: headRec.last_name,
-                  date_of_birth: headRec.date_of_birth,
-                  title: headRec.title,
+                  name: headName,
                 })
-                setIsUploadExpanded(true)
-                setActiveTab('upload')
+                setActiveTab('new_customer')
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+                showToast(`Adding family member under ${headName}.`)
+              }}
+              onMoveToFamily={(targetRec, newHeadId) => {
+                const headRec = newHeadId
+                  ? confirmedRecords.find((r) => r.id === newHeadId)
+                  : null
+                const headName = headRec
+                  ? [headRec.first_name, headRec.last_name].filter(Boolean).join(' ').trim()
+                  : [targetRec.first_name, targetRec.last_name].filter(Boolean).join(' ').trim()
+                const patch = headRec
+                  ? {
+                      familyRole: 'Member',
+                      familyHeadId: headRec.id,
+                      familyHeadName: headName,
+                    }
+                  : {
+                      familyRole: 'Head',
+                      familyHeadId: targetRec.id,
+                      familyHeadName: headName,
+                    }
+                setConfirmedRecords((prev) =>
+                  prev.map((r) => (r.id === targetRec.id ? { ...r, ...patch } : r))
+                )
+                if (isSupabaseConfigured) {
+                  updatePassportRecord(targetRec.id, patch).catch((err) => {
+                    console.error('Failed to move customer family in Supabase:', err)
+                    showToast('Updated locally, but failed to sync to Supabase.', 'error')
+                  })
+                }
                 showToast(
-                  `Adding family member under ${[headRec.first_name, headRec.last_name]
-                    .filter(Boolean)
-                    .join(' ')}.`
+                  headRec
+                    ? `Moved under ${headName}.`
+                    : 'Updated to standalone Family Head.'
                 )
               }}
               onEditRecord={handleEditRecord}
@@ -3547,6 +3946,8 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
           onClick={() => {
             setInitialViewingVisa(null)
             setVisaStatusFilter('ALL')
+            setVisaOpenAdd(false)
+            setVisaResetKey((k) => k + 1)
             setActiveTab('visa')
           }}
           className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${

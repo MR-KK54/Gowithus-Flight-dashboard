@@ -511,15 +511,15 @@ export default function TourCalendarSection({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[680px] table-fixed border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-3 py-2.5">Customer / Group</th>
-                  <th className="px-3 py-2.5">Destination / Tour</th>
-                  <th className="px-3 py-2.5">Start Date</th>
-                  <th className="px-3 py-2.5">End Date</th>
-                  <th className="px-3 py-2.5">Notes / Ref</th>
-                  <th className="px-3 py-2.5 text-right">Action</th>
+                  <th className="w-[20%] px-3 py-2.5">Customer / Group</th>
+                  <th className="w-[22%] px-3 py-2.5">Destination / Tour</th>
+                  <th className="w-[12%] px-3 py-2.5">Start Date</th>
+                  <th className="w-[12%] px-3 py-2.5">End Date</th>
+                  <th className="w-[24%] px-3 py-2.5">Notes / Ref</th>
+                  <th className="w-[10%] px-3 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

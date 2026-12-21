@@ -9,18 +9,16 @@ import {
 import { normalizeVisaStage } from './VisaSection'
 
 const VISA_STAGE_LIST = [
-  'Document Received',
-  'In Review',
-  'Submitted',
-  'Processing in Embassy',
+  'Application Received and In Review',
+  'Pending',
+  'Submitted to Embassy and Under Processing',
   'Approved',
-  'Ready for Collection',
   'Rejected',
 ]
 
 export default function VisaStageDetailsSection({
   visas = [],
-  initialStage = 'Document Received',
+  initialStage = 'Application Received and In Review',
   onBack,
   onOpenVisaRecord,
 }) {
@@ -50,11 +48,11 @@ export default function VisaStageDetailsSection({
 
   const badgeTone = (raw) => {
     const s = normalizeVisaStage(raw)
-    if (s === 'Approved' || s === 'Ready for Collection') {
+    if (s === 'Approved') {
       return 'bg-emerald-100 text-emerald-800'
     }
     if (s === 'Rejected') return 'bg-red-100 text-red-700'
-    if (s === 'In Review' || s === 'Submitted' || s === 'Processing in Embassy') {
+    if (s === 'Pending' || s === 'Submitted to Embassy and Under Processing') {
       return 'bg-amber-100 text-amber-800'
     }
     return 'bg-blue-100 text-blue-800'
@@ -146,16 +144,16 @@ export default function VisaStageDetailsSection({
           </div>
         ) : (
           <div className="mt-5 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[740px] table-fixed border-collapse text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Customer</th>
-                  <th className="px-4 py-2.5">Email</th>
-                  <th className="px-4 py-2.5">Passport No.</th>
-                  <th className="px-4 py-2.5">Country</th>
-                  <th className="px-4 py-2.5">Type</th>
-                  <th className="px-4 py-2.5">Stage Comment</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
+                  <th className="w-[18%] px-4 py-2.5">Customer</th>
+                  <th className="w-[18%] px-4 py-2.5">Email</th>
+                  <th className="w-[12%] px-4 py-2.5">Passport No.</th>
+                  <th className="w-[14%] px-4 py-2.5">Country</th>
+                  <th className="w-[10%] px-4 py-2.5">Type</th>
+                  <th className="w-[18%] px-4 py-2.5">Stage Comment</th>
+                  <th className="w-[10%] px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">

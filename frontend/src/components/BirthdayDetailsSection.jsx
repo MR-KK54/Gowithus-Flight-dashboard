@@ -242,11 +242,11 @@ export default function BirthdayDetailsSection({
           </div>
         ) : (
           <div className="mt-5 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Passenger Name</th>
-                  <th className="px-4 py-2.5">Date of Birth</th>
+                  <th className="w-[72%] px-4 py-2.5">Passenger Name</th>
+                  <th className="w-[28%] px-4 py-2.5">Date of Birth</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">

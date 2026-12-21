@@ -4,6 +4,27 @@
   body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
+
+  table:not(.no-col-borders) th:not(:last-child),
+  table:not(.no-col-borders) td:not(:last-child) {
+    border-right: 1px solid #e2e8f0;
+  }
+}
+
+@keyframes threeDotsMenuIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-three-dots-menu {
+  animation: threeDotsMenuIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transform-origin: top right;
 }
 
 @keyframes float3d {
@@ -164,7 +185,7 @@
 
 header svg:not(.animate-spin),
 aside svg:not(.animate-spin),
-main svg:not(.animate-spin):not(.gwu-svg),
+main svg:not(.animate-spin):not(.gwu-svg):not(.no-icon-anim),
 nav svg:not(.animate-spin) {
   animation: iconGentleLive 2.2s ease-in-out infinite;
   transform-origin: center;

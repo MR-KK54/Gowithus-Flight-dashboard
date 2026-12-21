@@ -225,17 +225,17 @@ export default function ExpiringDetailsSection({
           </div>
         ) : (
           <div className="mt-5 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[780px] table-fixed border-collapse text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Passenger</th>
-                  <th className="px-4 py-2.5">Passport No.</th>
-                  <th className="px-4 py-2.5">Nationality</th>
-                  <th className="px-4 py-2.5">DOB</th>
-                  <th className="px-4 py-2.5">Issue Date</th>
-                  <th className="px-4 py-2.5">Expiry Date</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
+                  <th className="w-[20%] px-4 py-2.5">Passenger</th>
+                  <th className="w-[12%] px-4 py-2.5">Passport No.</th>
+                  <th className="w-[12%] px-4 py-2.5">Nationality</th>
+                  <th className="w-[11%] px-4 py-2.5">DOB</th>
+                  <th className="w-[11%] px-4 py-2.5">Issue Date</th>
+                  <th className="w-[11%] px-4 py-2.5">Expiry Date</th>
+                  <th className="w-[13%] px-4 py-2.5">Status</th>
+                  <th className="w-[10%] px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">

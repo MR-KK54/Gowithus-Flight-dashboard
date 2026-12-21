@@ -3,10 +3,12 @@
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 import gc
+import html
 import json
 import logging
 import os
 from pathlib import Path
+import re
 import smtplib
 import ssl
 from typing import Any, Dict, List, Optional, Tuple
@@ -35,7 +37,7 @@ from .word_exporter import generate_passengers_docx
 # Configure minimal logging without sensitive PII
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("gowithus.passport")
-load_dotenv()
+load_dotenv(override=True)
 
 ALLOWED_EXTENSIONS = {
     "pdf", "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "gif", "heic", "heif"
@@ -130,6 +132,8 @@ class ExportDocxRequest(BaseModel):
 
 
 class VisaStatusNotifyRequest(BaseModel):
+    application_number: str = ""
+    vendor_name: str = ""
     customer_name: str = ""
     customer_email: str = ""
     passport_number: str = ""
@@ -141,6 +145,9 @@ class VisaStatusNotifyRequest(BaseModel):
     issue_date: str = ""
     expiry_date: str = ""
     notes: str = ""
+    remarks: str = ""
+    group_name: str = ""
+    group_members: List[Dict[str, Any]] = []
 
 
 class FlightCheckItem(BaseModel):
@@ -284,6 +291,11 @@ async def scan_passport(
             "preview_url": preview_url,
         })
 
+    raw_page_previews = [
+        {"page_index": r.get("page_index", idx), "preview_url": r.get("preview_url", "")}
+        for idx, r in enumerate(results)
+    ]
+
     # Group consecutive 2-page passports (bio_page + additional_page) when scanning all pages
     if scan_all_pages and len(results) >= 2:
         merged_results: List[Dict[str, Any]] = []
@@ -307,6 +319,7 @@ async def scan_passport(
     return {
         "filename": filename,
         "page_count": page_count,
+        "page_previews": raw_page_previews,
         "results": results,
     }
 
@@ -346,7 +359,10 @@ def export_excel(payload: ExportDocxRequest) -> Response:
 
 
 @app.post("/api/scan-ticket", dependencies=[Depends(require_authenticated_user)])
-async def scan_ticket(file: UploadFile = File(...)) -> Dict[str, Any]:
+async def scan_ticket(
+    file: UploadFile = File(...),
+    issue_from: str = Form(""),
+) -> Dict[str, Any]:
     filename = file.filename or "ticket"
     file_bytes = await file.read()
     if not file_bytes:
@@ -354,43 +370,78 @@ async def scan_ticket(file: UploadFile = File(...)) -> Dict[str, Any]:
     if len(file_bytes) > MAX_FILE_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 30 MB limit.")
     try:
-        details = extract_ticket_details(file_bytes, filename)
+        details = extract_ticket_details(file_bytes, filename, issue_from=issue_from)
     finally:
         del file_bytes
     return {"filename": filename, "ticket": details}
 
 
-STAGE_PRESET_COMMENTS: Dict[str, str] = {
-    "Document received": "We have received your documents and started checking your visa requirements.",
-    "In review": "Your visa documents are currently under review by our team.",
-    "In applied": "Your visa application has been submitted / applied at the embassy or visa center.",
-    "In progress": "Your visa application is in progress and being processed by the embassy.",
-    "Approved": "Great news! Your visa has been approved.",
-    "Document ready to collect": "Your passport and visa documents are ready for collection at Gowithus.",
-    "Rejected": "Your visa application was not approved at this time. Please contact Gowithus for next steps.",
-}
+STAGE_PRESET_COMMENTS: Dict[str, str] = {}
 
 
-def _send_smtp_email(subject: str, body: str, recipients: List[str]) -> Dict[str, Any]:
+def _send_smtp_email(
+    subject: str,
+    body: str,
+    recipients: List[str],
+    cc: Optional[List[str]] = None,
+    html_body: str = "",
+) -> Dict[str, Any]:
     smtp_host = os.getenv("SMTP_HOST", "").strip()
     smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
     smtp_from = os.getenv("SMTP_FROM", smtp_user).strip() or smtp_user
+    default_cc = os.getenv("SMTP_CC", "info@gowithus.in").strip()
 
-    if not smtp_host or not smtp_user or not smtp_password:
+    cc_list: List[str] = []
+    for addr in (cc or []):
+        a = (addr or "").strip()
+        if a and a not in recipients and a not in cc_list:
+            cc_list.append(a)
+    if default_cc:
+        for addr in default_cc.split(","):
+            a = addr.strip()
+            if a and a not in recipients and a not in cc_list:
+                cc_list.append(a)
+
+    if (
+        not smtp_host
+        or not smtp_user
+        or not smtp_password
+        or smtp_user.startswith("your-")
+        or smtp_password.startswith("your-")
+    ):
         return {
             "sent": False,
             "configured": False,
             "recipient": ", ".join(recipients),
-            "detail": "SMTP not configured in backend/.env (set SMTP_HOST, SMTP_USER, SMTP_PASSWORD).",
+            "cc": ", ".join(cc_list),
+            "detail": "SMTP App Password not configured in backend/.env for gowithussales@gmail.com.",
         }
 
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = smtp_from
     msg["To"] = ", ".join(recipients)
+    if cc_list:
+        msg["Cc"] = ", ".join(cc_list)
     msg.set_content(body)
+    if html_body:
+        msg.add_alternative(html_body, subtype="html")
+        logo_path = Path(__file__).resolve().parents[2] / "frontend" / "public" / "gowithus-logo.png"
+        if logo_path.exists():
+            try:
+                logo_bytes = logo_path.read_bytes()
+                html_part = msg.get_payload()[-1]
+                html_part.add_related(
+                    logo_bytes,
+                    maintype="image",
+                    subtype="png",
+                    cid="gowithus-logo",
+                    filename="gowithus-logo.png",
+                )
+            except Exception:
+                pass
 
     try:
         if smtp_port == 465:
@@ -399,49 +450,269 @@ def _send_smtp_email(subject: str, body: str, recipients: List[str]) -> Dict[str
                 server.send_message(msg)
         else:
             with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+                server.ehlo()
                 server.starttls()
+                server.ehlo()
                 server.login(smtp_user, smtp_password)
                 server.send_message(msg)
-        return {"sent": True, "configured": True, "recipient": ", ".join(recipients)}
+        logger.info("SMTP email sent to=%s cc=%s", recipients, cc_list)
+        return {
+            "sent": True,
+            "configured": True,
+            "recipient": ", ".join(recipients),
+            "cc": ", ".join(cc_list),
+        }
     except Exception as exc:
         logger.warning("Failed to send email: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail=f"Email send failed: {exc}") from exc
 
 
+def _status_badge_colors(status: str) -> Tuple[str, str]:
+    s = (status or "").strip().lower()
+    if s in ("approved", "ready for collection", "document ready to collect"):
+        return "#dcfce7", "#166534"
+    if s == "rejected":
+        return "#fee2e2", "#991b1b"
+    if s in ("pending", "submitted to embassy and under processing", "in review", "submitted", "process in the embassy", "processing in embassy", "in progress", "in applied"):
+        return "#fef3c7", "#92400e"
+    return "#dbeafe", "#1e40af"
+
+
+def _build_visa_email_html(
+    payload: VisaStatusNotifyRequest,
+    stage_message: str,
+    members: List[Dict[str, Any]],
+) -> str:
+    esc = html.escape
+    title_name = re.sub(
+        r"(?:\s+Family)+$",
+        " Family",
+        (payload.group_name or payload.customer_name or "Customer").strip(),
+        flags=re.IGNORECASE,
+    )
+    bg_col, fg_col = _status_badge_colors(payload.new_status)
+
+    member_rows_html = ""
+    clean_title = (
+        (getattr(payload, "vendor_name", "") or "").strip()
+        or re.sub(r"(?:\s+Family)+", "", title_name or "", flags=re.I).strip()
+        or "Valued Customer"
+    )
+    st_lower = (payload.new_status or "").lower()
+    if "approved" in st_lower or "ready" in st_lower:
+        status_bg = "#059669"
+        card_bg = "#ecfdf5"
+        card_border = "#a7f3d0"
+        step_lvl = 4
+    elif "rejected" in st_lower:
+        status_bg = "#dc2626"
+        card_bg = "#fef2f2"
+        card_border = "#fecaca"
+        step_lvl = 0
+    elif "pending" in st_lower:
+        status_bg = "#d97706"
+        card_bg = "#fffbeb"
+        card_border = "#fde68a"
+        step_lvl = 2
+    elif "submitted" in st_lower or "embassy" in st_lower:
+        status_bg = "#0284c7"
+        card_bg = "#eff6ff"
+        card_border = "#bfdbfe"
+        step_lvl = 3
+    else:
+        status_bg = "#1d4ed8"
+        card_bg = "#eff6ff"
+        card_border = "#bfdbfe"
+        step_lvl = 1
+
+    app_ref = esc(str(getattr(payload, "application_number", "") or "").strip() or "GWU001")
+
+    progress_html = ""
+    if step_lvl > 0:
+        step_cells = []
+        for idx_s, lbl in enumerate(["Received", "Pending", "Embassy", "Approved"], start=1):
+            bar_col = status_bg if idx_s <= step_lvl else "#e2e8f0"
+            txt_col = "#1e293b" if idx_s <= step_lvl else "#94a3b8"
+            step_cells.append(
+                f"<td style='width:25%;padding:0 3px;'>"
+                f"<div style='height:5px;border-radius:999px;background-color:{bar_col};'></div>"
+                f"<div style='margin-top:4px;text-align:center;font-size:9px;font-weight:700;color:{txt_col};'>{lbl}</div>"
+                f"</td>"
+            )
+        progress_html = f"<table width='100%' cellpadding='0' cellspacing='0' border='0' style='width:100%;margin-top:10px;border-collapse:collapse;'><tr>{''.join(step_cells)}</tr></table>"
+
+    if len(members) > 1:
+        rows = []
+        for idx, m in enumerate(members):
+            m_stage = esc(str(m.get("status") or payload.new_status or "Updated"))
+            m_name = esc(str(m.get("name") or "Member"))
+            m_pass = esc(str(m.get("passport_number") or "—"))
+            m_bg, m_fg = _status_badge_colors(m_stage)
+            rows.append(
+                f"<tr bgcolor='#ffffff' style='background-color:#ffffff;'>"
+                f"<td bgcolor='#ffffff' style='padding:9px 6px;border-bottom:1px solid #f1f5f9;background-color:#ffffff;text-align:center;width:30px;vertical-align:top;'>"
+                f"<span style='display:inline-block;width:20px;height:20px;line-height:20px;border-radius:999px;background-color:#eff6ff;color:#1d4ed8;font-size:10px;font-weight:700;'>{idx + 1}</span>"
+                f"</td>"
+                f"<td bgcolor='#ffffff' style='padding:9px 8px;border-bottom:1px solid #f1f5f9;background-color:#ffffff;color:#0f172a;font-size:12px;line-height:1.35;vertical-align:top;'>"
+                f"<div style='font-weight:600;color:#0f172a;'>{m_name}</div>"
+                f"<div style='margin-top:3px;display:inline-block;background-color:#f1f5f9;padding:1px 6px;border-radius:4px;font-family:monospace;font-size:10px;color:#475569;'>{m_pass}</div>"
+                f"</td>"
+                f"<td bgcolor='#ffffff' style='padding:9px 8px;border-bottom:1px solid #f1f5f9;background-color:#ffffff;text-align:right;width:34%;vertical-align:top;'>"
+                f"<span style='display:inline-block;padding:3px 8px;border-radius:999px;background-color:{m_bg};color:{m_fg};font-size:10px;font-weight:700;line-height:1.25;'>{m_stage}</span>"
+                f"</td>"
+                f"</tr>"
+            )
+        member_rows_html = (
+            f"<div style='margin-top:14px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background-color:#ffffff;'>"
+            f"<table bgcolor='#ffffff' style='width:100%;border-collapse:collapse;background-color:#ffffff;'>"
+            f"<thead><tr bgcolor='#eff6ff' style='background-color:#eff6ff;color:#1e40af;text-align:left;border-bottom:1px solid #dbeafe;'>"
+            f"<th bgcolor='#eff6ff' style='padding:8px 6px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;background-color:#eff6ff;color:#1e40af;text-align:center;width:30px;'>#</th>"
+            f"<th bgcolor='#eff6ff' style='padding:8px 8px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;background-color:#eff6ff;color:#1e40af;'>Applicant &amp; Passport</th>"
+            f"<th bgcolor='#eff6ff' style='padding:8px 8px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;background-color:#eff6ff;color:#1e40af;text-align:right;width:34%;'>Stage</th>"
+            f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light only" />
+  <meta name="supported-color-schemes" content="light only" />
+  <style>
+    :root {{ color-scheme: light only; supported-color-schemes: light only; }}
+    html, body, .light-wrap {{ background-color: #ffffff !important; color: #0f172a !important; }}
+    u + .body .light-wrap {{ background-color: #ffffff !important; color: #0f172a !important; }}
+  </style>
+</head>
+<body class="body" bgcolor="#f8fafc" style="margin:0;padding:12px;background-color:#f8fafc;color:#0f172a;font-family:Arial,Helvetica,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc" style="width:100%;border-collapse:collapse;background-color:#f8fafc;">
+    <tr>
+      <td align="center" style="padding:8px 0;">
+        <table role="presentation" class="light-wrap" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;color:#0f172a;border-collapse:separate;overflow:hidden;">
+          <tr>
+            <td style="height:5px;background-color:#1d4ed8;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:18px;background-color:#ffffff;color:#0f172a;text-align:left;">
+              <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;border-bottom:1px solid #f1f5f9;margin-bottom:14px;">
+                <tr>
+                  <td align="center" style="text-align:center;vertical-align:middle;padding-bottom:12px;">
+                    <img src="cid:gowithus-logo" alt="GoWithUs" style="height:40px;vertical-align:middle;background-color:#ffffff;" />
+                  </td>
+                </tr>
+              </table>
+              <div style="display:inline-block;border:1px solid #bfdbfe;background-color:#eff6ff;border-radius:8px;padding:6px 12px;margin-bottom:12px;font-size:12px;font-weight:600;color:#334155;">
+                Application Reference No: <strong style="font-family:monospace;color:#1d4ed8;">{app_ref}</strong>
+              </div>
+              <p style="margin:0 0 12px 0;font-size:13px;color:#1e293b;">
+                Dear <strong style="color:#0f172a;">{esc(clean_title)}</strong>,
+              </p>
+              <div style="background-color:{card_bg};border:1px solid {card_border};padding:12px 14px;margin-bottom:12px;border-radius:10px;">
+                <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                  <tr>
+                    <td style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#64748b;vertical-align:middle;">Current Status</td>
+                    <td align="right" style="vertical-align:middle;">
+                      <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;">{esc(payload.new_status or 'Updated')}</span>
+                    </td>
+                  </tr>
+                </table>
+                {(f"<div style='margin-top:8px;padding-top:8px;border-top:1px solid {card_border};font-size:12px;color:#334155;'><strong style='color:#0f172a;'>Remarks:</strong> {esc(getattr(payload, 'remarks', '').strip())}</div>" if (getattr(payload, 'remarks', '') or '').strip() else '')}
+              </div>
+              <table bgcolor="#f8fafc" style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:10px;background-color:#f8fafc;">
+                <tr bgcolor="#f8fafc" style="background-color:#f8fafc;">
+                  <td bgcolor="#f8fafc" style="padding:10px 12px;background-color:#f8fafc;width:50%;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#2563eb;">Destination Country</div>
+                    <div style="margin-top:2px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.country or '—')}</div>
+                  </td>
+                  <td bgcolor="#f8fafc" style="padding:10px 12px;background-color:#f8fafc;width:50%;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#2563eb;">Visa Category</div>
+                    <div style="margin-top:2px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.visa_type or '—')}</div>
+                  </td>
+                </tr>
+              </table>
+              {member_rows_html}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
 @app.post("/api/visa/notify-status", dependencies=[Depends(require_authenticated_user)])
 def notify_visa_status(payload: VisaStatusNotifyRequest) -> Dict[str, Any]:
+    recipients: List[str] = []
     cust_email = (payload.customer_email or "").strip()
-    if not cust_email:
+    if cust_email:
+        recipients.append(cust_email)
+    for m in payload.group_members or []:
+        em = (m.get("email") or "").strip() if isinstance(m, dict) else ""
+        if em and em not in recipients:
+            recipients.append(em)
+    if not recipients:
         return {
             "sent": False,
             "configured": False,
             "recipient": "",
             "detail": "No customer email provided.",
         }
-    recipients = [cust_email]
 
     preset_comment = STAGE_PRESET_COMMENTS.get(payload.new_status, "")
     stage_message = (payload.notes or "").strip() or preset_comment
 
-    subject = (
-        f"Visa Status Update: {payload.customer_name or 'Customer'} - "
-        f"{payload.country or 'Visa'} ({payload.new_status})"
-    )
-    body = "\n".join([
-        "Gowithus Visa Status Update",
-        "---------------------------",
-        f"Customer Name  : {payload.customer_name or '—'}",
-        f"Passport No.   : {payload.passport_number or '—'}",
-        f"Country        : {payload.country or '—'}",
-        f"Visa Type      : {payload.visa_type or '—'}",
-        f"Visa Number    : {payload.visa_number or '—'}",
-        f"Previous Status: {payload.old_status or '—'}",
-        f"New Status     : {payload.new_status or '—'}",
-        f"Stage Update   : {stage_message or '—'}",
-        f"Issue Date     : {payload.issue_date or '—'}",
-        f"Expiry Date    : {payload.expiry_date or '—'}",
-    ])
-    res = _send_smtp_email(subject, body, recipients)
+    members = [m for m in (payload.group_members or []) if isinstance(m, dict)]
+    if members:
+        grp_title = re.sub(
+            r"(?:\s+Family)+$",
+            " Family",
+            (payload.group_name or payload.customer_name or "Family Group").strip(),
+            flags=re.IGNORECASE,
+        )
+        subject = (
+            f"Visa Status Update: {grp_title} ({len(members)} Members) - "
+            f"{payload.country or 'Visa'} ({payload.new_status})"
+        )
+        member_lines = [
+            f"  {idx + 1}. {m.get('name') or 'Member'} | Passport: {m.get('passport_number') or '—'} | Status: {m.get('status') or payload.new_status or '—'}"
+            for idx, m in enumerate(members)
+        ]
+        body = "\n".join([
+            "Gowithus Group Visa Status Update",
+            "---------------------------------",
+            f"Group / Client : {grp_title}",
+            f"Country        : {payload.country or '—'}",
+            f"Visa Type      : {payload.visa_type or '—'}",
+            f"Previous Status: {payload.old_status or '—'}",
+            f"New Status     : {payload.new_status or '—'}",
+            f"Issue Date     : {payload.issue_date or '—'}",
+            f"Expiry Date    : {payload.expiry_date or '—'}",
+            "",
+            f"Members ({len(members)}):",
+            *member_lines,
+        ])
+    else:
+        subject = (
+            f"Visa Status Update: {payload.customer_name or 'Customer'} - "
+            f"{payload.country or 'Visa'} ({payload.new_status})"
+        )
+        body = "\n".join([
+            "Gowithus Visa Status Update",
+            "---------------------------",
+            f"Customer Name  : {payload.customer_name or '—'}",
+            f"Passport No.   : {payload.passport_number or '—'}",
+            f"Country        : {payload.country or '—'}",
+            f"Visa Type      : {payload.visa_type or '—'}",
+            f"Visa Number    : {payload.visa_number or '—'}",
+            f"Previous Status: {payload.old_status or '—'}",
+            f"New Status     : {payload.new_status or '—'}",
+            f"Issue Date     : {payload.issue_date or '—'}",
+            f"Expiry Date    : {payload.expiry_date or '—'}",
+        ])
+    html_body = _build_visa_email_html(payload, stage_message, members)
+    res = _send_smtp_email(subject, body, recipients, html_body=html_body)
     res["stage_comment"] = stage_message
     return res
 

@@ -14,11 +14,39 @@ import {
 } from 'lucide-react'
 import { apiFetch } from '../lib/supabase'
 
-export default function FlightReportSection({ travelEvents = [], onBack }) {
+export default function FlightReportSection({
+  travelEvents = [],
+  acknowledgedFlightAlerts = [],
+  onAcknowledgeFlightAlert,
+  onBack,
+}) {
   const [liveMap, setLiveMap] = useState({})
   const [isChecking, setIsChecking] = useState(false)
   const [filterMode, setFilterMode] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
+
+  const expandedFlights = useMemo(() => {
+    const rows = []
+    for (const ev of travelEvents || []) {
+      rows.push(ev)
+      if (ev.return_date || ev.return_flight_number) {
+        rows.push({
+          ...ev,
+          id: `${ev.id}-return`,
+          legLabel: 'Return',
+          travel_date: ev.return_date || ev.travel_date,
+          flight_number: ev.return_flight_number || ev.flight_number,
+          pnr: ev.return_pnr || ev.pnr,
+          travel_from: ev.return_from || ev.travel_to,
+          travel_to: ev.return_to || ev.travel_from,
+          departure_time: ev.return_departure_time || '',
+          arrival_time: ev.return_arrival_time || '',
+          return_date: '',
+        })
+      }
+    }
+    return rows
+  }, [travelEvents])
 
   const runLiveCheck = useCallback(async (events) => {
     const withFlights = (events || []).filter((t) => (t.flight_number || '').trim())
@@ -58,26 +86,26 @@ export default function FlightReportSection({ travelEvents = [], onBack }) {
   }, [])
 
   useEffect(() => {
-    runLiveCheck(travelEvents)
-  }, [travelEvents, runLiveCheck])
+    runLiveCheck(expandedFlights)
+  }, [expandedFlights, runLiveCheck])
 
   const counts = useMemo(() => {
     let correct = 0
     let changed = 0
-    for (const ev of travelEvents || []) {
+    for (const ev of expandedFlights) {
       const live = liveMap[ev.id]
       if (!live) continue
       if (live.changed) changed += 1
-      else if (live.configured && live.status !== 'not_found' && live.status !== 'error' && live.status !== 'past_flight') {
+      else if (live.configured && live.status !== 'not_found' && live.status !== 'error') {
         correct += 1
       }
     }
-    return { total: (travelEvents || []).length, correct, changed }
-  }, [travelEvents, liveMap])
+    return { total: expandedFlights.length, correct, changed }
+  }, [expandedFlights, liveMap])
 
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return (travelEvents || []).filter((ev) => {
+    return expandedFlights.filter((ev) => {
       const live = liveMap[ev.id]
       if (filterMode === 'CHANGED' && !live?.changed) return false
       if (
@@ -101,7 +129,7 @@ export default function FlightReportSection({ travelEvents = [], onBack }) {
         .toLowerCase()
         .includes(q)
     })
-  }, [travelEvents, liveMap, filterMode, searchQuery])
+  }, [expandedFlights, liveMap, filterMode, searchQuery])
 
   const handleOpenNewWindow = () => {
     const win = window.open('', '_blank', 'width=1100,height=750')
@@ -186,7 +214,7 @@ export default function FlightReportSection({ travelEvents = [], onBack }) {
           <button
             type="button"
             disabled={isChecking}
-            onClick={() => runLiveCheck(travelEvents)}
+            onClick={() => runLiveCheck(expandedFlights)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
           >
             {isChecking ? (
@@ -290,16 +318,16 @@ export default function FlightReportSection({ travelEvents = [], onBack }) {
           </p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[780px] table-fixed border-collapse text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-3.5 py-2.5">Passenger</th>
-                  <th className="px-3.5 py-2.5">Flight &amp; PNR</th>
-                  <th className="px-3.5 py-2.5">Route</th>
-                  <th className="px-3.5 py-2.5">Ticket Date &amp; Time</th>
-                  <th className="px-3.5 py-2.5">Live Google Schedule</th>
-                  <th className="px-3.5 py-2.5">Difference / Signal</th>
-                  <th className="px-3.5 py-2.5 text-right">Google</th>
+                  <th className="w-[18%] px-3.5 py-2.5">Passenger</th>
+                  <th className="w-[13%] px-3.5 py-2.5">Flight &amp; PNR</th>
+                  <th className="w-[13%] px-3.5 py-2.5">Route</th>
+                  <th className="w-[15%] px-3.5 py-2.5">Ticket Date &amp; Time</th>
+                  <th className="w-[16%] px-3.5 py-2.5">Live Google Schedule</th>
+                  <th className="w-[15%] px-3.5 py-2.5">Difference / Signal</th>
+                  <th className="w-[10%] px-3.5 py-2.5 text-right">Google</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -372,26 +400,73 @@ export default function FlightReportSection({ travelEvents = [], onBack }) {
                         )}
                       </td>
                       <td className="px-3.5 py-3">
-                        {live && live.changed ? (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-red-300 bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
-                              <AlertTriangle className="h-3 w-3 text-red-600" />
-                              Date and time has been changed
+                        {(() => {
+                          const baseId = String(ev.id).replace(/-return$/, '')
+                          const alertKey = live?.changed ? `${baseId}:${live.message || ''}` : ''
+                          const ackEntry = alertKey
+                            ? acknowledgedFlightAlerts.find((item) =>
+                                typeof item === 'string' ? item === alertKey : item?.key === alertKey
+                              )
+                            : null
+                          const isAcknowledged = Boolean(ackEntry)
+                          const ackBy = typeof ackEntry === 'object' ? ackEntry?.by : ''
+                          if (live && live.changed && isAcknowledged) {
+                            return (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                  <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                  {ackBy ? `Acknowledged (${ackBy})` : 'Acknowledged'}
+                                </span>
+                                <p className="text-[11px] font-medium text-slate-600">
+                                  {live.message}
+                                </p>
+                              </div>
+                            )
+                          }
+                          if (live && live.changed) {
+                            return (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-red-300 bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
+                                    <AlertTriangle className="h-3 w-3 text-red-600" />
+                                    Date and time has been changed
+                                  </span>
+                                  {onAcknowledgeFlightAlert && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onAcknowledgeFlightAlert(alertKey)}
+                                      className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                      title="Accept this flight delay and reflect on Dashboard"
+                                    >
+                                      Acknowledge
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-semibold text-red-700">
+                                  {live.message}
+                                </p>
+                              </div>
+                            )
+                          }
+                          if (
+                            live &&
+                            live.configured &&
+                            live.status !== 'not_found' &&
+                            live.status !== 'error'
+                          ) {
+                            return (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                Correct (On Time)
+                              </span>
+                            )
+                          }
+                          return (
+                            <span className="text-[11px] text-slate-500">
+                              {isChecking ? 'Checking...' : live?.message || 'Pending'}
                             </span>
-                            <p className="text-[11px] font-semibold text-red-700">
-                              {live.message}
-                            </p>
-                          </div>
-                        ) : live && live.configured && live.status !== 'not_found' && live.status !== 'error' ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                            Correct (On Time)
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-500">
-                            {isChecking ? 'Checking...' : live?.message || 'Pending'}
-                          </span>
-                        )}
+                          )
+                        })()}
                       </td>
                       <td className="px-3.5 py-3 text-right">
                         <a

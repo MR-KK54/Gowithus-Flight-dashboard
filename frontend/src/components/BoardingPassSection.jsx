@@ -171,17 +171,16 @@ export default function BoardingPassSection({
   const stageCounts = useMemo(() => {
     const counts = {}
     for (const s of BOARDING_PASS_STAGES) counts[s] = 0
-    const base = windowFilter === '48h' ? allLegs.filter((i) => i.within48h) : allLegs
-    for (const item of base) {
+    for (const item of allLegs.filter((i) => i.within48h)) {
       counts[item.stage] = (counts[item.stage] || 0) + 1
     }
     return counts
-  }, [allLegs, windowFilter])
+  }, [allLegs])
 
   const filteredLegs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return allLegs.filter((item) => {
-      if (windowFilter === '48h' && !item.within48h) return false
+      if (!item.within48h) return false
       if (stageFilter !== 'ALL' && item.stage !== stageFilter) return false
       if (!q) return true
       return [
@@ -196,7 +195,7 @@ export default function BoardingPassSection({
         .toLowerCase()
         .includes(q)
     })
-  }, [allLegs, windowFilter, stageFilter, searchQuery])
+  }, [allLegs, stageFilter, searchQuery])
 
   return (
     <div className="space-y-4">
@@ -209,31 +208,6 @@ export default function BoardingPassSection({
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Back to Dashboard</span>
         </button>
-
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setWindowFilter('48h')}
-            className={`rounded-md px-3 py-1 font-semibold transition ${
-              windowFilter === '48h'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            Within 48 Hours ({within48hCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setWindowFilter('all')}
-            className={`rounded-md px-3 py-1 font-semibold transition ${
-              windowFilter === 'all'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            All Flights ({allLegs.length})
-          </button>
-        </div>
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
@@ -306,66 +280,50 @@ export default function BoardingPassSection({
               return (
                 <div
                   key={item.key}
-                  className="flex flex-col gap-2.5 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-2 px-3.5 py-2.5 text-xs lg:flex-row lg:items-center lg:justify-between"
                 >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {item.within48h && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                          <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
-                          {formatHoursRemaining(item.hoursLeft)}
-                        </span>
-                      )}
-                      <span className="font-bold text-slate-900">
-                        {item.passenger_name}
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    {item.within48h && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                        <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
+                        {formatHoursRemaining(item.hoursLeft)}
                       </span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                        {item.leg}
+                    )}
+                    <span className="font-bold text-slate-900">
+                      {item.passenger_name}
+                    </span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                      {item.leg}
+                    </span>
+                    {item.flight_number && (
+                      <a
+                        href={getAirlineCheckinInfo(item.flight_number).url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`Open ${getAirlineCheckinInfo(item.flight_number).name} Web Check-in`}
+                        className="inline-flex items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800 hover:bg-blue-100"
+                      >
+                        <span>{item.flight_number}</span>
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    )}
+                    <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                      <MapPin className="h-2.5 w-2.5" />
+                      {item.route}
+                    </span>
+                    {item.pnr && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                        {item.pnr}
                       </span>
-                      {item.flight_number && (
-                        <a
-                          href={getAirlineCheckinInfo(item.flight_number).url}
-                          target="_blank"
-                          rel="noreferrer"
-                          title={`Open ${getAirlineCheckinInfo(item.flight_number).name} Web Check-in`}
-                          className="inline-flex items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800 hover:bg-blue-100"
-                        >
-                          <span>{item.flight_number}</span>
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      )}
-                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
-                        <MapPin className="h-2.5 w-2.5" />
-                        {item.route}
-                      </span>
-                      {item.pnr && (
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                          PNR: {item.pnr}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
-                      <span>
-                        Departure: {item.date}
-                        {item.time ? ` • ${item.time}` : ''}
-                        {item.arrival_time ? `–${item.arrival_time}` : ''}
-                        {item.issue_from ? ` • ${item.issue_from}` : ''}
-                      </span>
-                      {item.flight_number && (
-                        <a
-                          href={getAirlineCheckinInfo(item.flight_number).url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5] hover:bg-blue-100"
-                        >
-                          <span>Web Check-in ({getAirlineCheckinInfo(item.flight_number).name})</span>
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      )}
-                    </div>
+                    )}
+                    <span className="text-[11px] font-medium text-slate-500">
+                      {item.date}
+                      {item.time ? ` • ${item.time}` : ''}
+                      {item.arrival_time ? `–${item.arrival_time}` : ''}
+                    </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     {editingKey === item.key ? (
                       <>
                         <select
