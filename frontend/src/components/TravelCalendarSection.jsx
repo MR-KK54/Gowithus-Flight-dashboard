@@ -13,6 +13,7 @@ import {
   MoreVertical,
   Move,
   Pencil,
+  Plane,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -26,7 +27,8 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import DateField from './DateField'
-import { apiFetch } from '../lib/supabase'
+import { apiFetch, scheduleDailyFlightSlotChecks } from '../lib/supabase'
+import { renderPdfToImages } from '../lib/pdfPreview'
 
 function parseDdmmyyyy(val) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((val || '').trim())
@@ -42,7 +44,15 @@ function parseDdmmyyyy(val) {
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const ISSUE_FROM_OPTIONS = ['IndiGo', 'Aerticket', 'Alhind', 'TBO', 'Scoot']
+const ISSUE_FROM_OPTIONS = ['Air India', 'IndiGo', 'Aerticket', 'Alhind', 'TBO', 'Scoot']
+
+function inferCompanyFromFlight(flightNo, currentPortal = '') {
+  const flt = String(flightNo || '').trim().toUpperCase()
+  if (flt.startsWith('6E')) return 'IndiGo'
+  if (flt.startsWith('TR')) return 'Scoot'
+  if (flt.startsWith('AI')) return 'Air India'
+  return currentPortal || ''
+}
 const TICKET_DRAFT_KEY = 'gowithus_new_ticket_draft_v1'
 
 function readTicketDraft() {
@@ -67,6 +77,7 @@ export default function TravelCalendarSection({
   acknowledgedFlightAlerts = [],
   onAcknowledgeFlightAlert,
   onDraftChange,
+  onQuickSaveDomesticCustomer,
 }) {
   const today = new Date()
   const [viewYear, setViewYear] = useState(today.getFullYear())
@@ -120,7 +131,33 @@ export default function TravelCalendarSection({
   const [ticketZoom, setTicketZoom] = useState(1)
   const [ticketRotation, setTicketRotation] = useState(0)
   const [ticketPan, setTicketPan] = useState({ x: 0, y: 0 })
+  const [ticketMoveMode, setTicketMoveMode] = useState(false)
   const [isTicketDragging, setIsTicketDragging] = useState(false)
+
+  useEffect(() => {
+    if (
+      !ticketDocDataUrl ||
+      !ticketDocDataUrl.startsWith('data:application/pdf') ||
+      ticketPages.length > 0
+    ) {
+      return
+    }
+    let cancelled = false
+    renderPdfToImages(ticketDocDataUrl)
+      .then((pages) => {
+        if (!cancelled && pages.length > 0) {
+          setTicketPages(pages)
+          setTicketPageIndex(0)
+          setTicketPreviewImage(pages[0].preview_url)
+        }
+      })
+      .catch(() => {
+        // ignore and keep embed fallback
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [ticketDocDataUrl, ticketPages.length])
   const [isTicketDragOver, setIsTicketDragOver] = useState(false)
   const ticketDragStartRef = useRef({ x: 0, y: 0 })
   const ticketInputRef = useRef(null)
@@ -133,9 +170,12 @@ export default function TravelCalendarSection({
     `https://www.google.com/search?q=${encodeURIComponent(`${fn || ''} ${dateStr || ''} flight status`.trim())}`
 
   const handleCheckLiveFlights = useCallback(async (targetEvents) => {
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
     const flightsToCheck = []
     for (const ev of targetEvents || []) {
-      if ((ev.flight_number || '').trim()) {
+      const depDate = parseDdmmyyyy(ev.travel_date)
+      if ((ev.flight_number || '').trim() && (!depDate || depDate >= todayStart)) {
         flightsToCheck.push({
           id: ev.id,
           flight_number: ev.flight_number || '',
@@ -147,7 +187,8 @@ export default function TravelCalendarSection({
         })
       }
       const retFn = (ev.return_flight_number || '').trim()
-      if (retFn || ev.return_date) {
+      const retDate = parseDdmmyyyy(ev.return_date || ev.travel_date)
+      if ((retFn || ev.return_date) && (!retDate || retDate >= todayStart)) {
         flightsToCheck.push({
           id: `${ev.id}-return`,
           flight_number: retFn || ev.flight_number || '',
@@ -160,7 +201,6 @@ export default function TravelCalendarSection({
       }
     }
     if (flightsToCheck.length === 0) {
-      setLiveCheckError('No flight numbers found to check.')
       return
     }
     setLiveCheckLoading(true)
@@ -310,9 +350,18 @@ export default function TravelCalendarSection({
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1).getDay()
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+    const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate()
     const cells = []
-    for (let i = 0; i < firstDay; i++) cells.push(null)
-    for (let d = 1; d <= daysInMonth; d++) cells.push(d)
+    for (let i = firstDay - 1; i >= 0; i--) {
+      cells.push({ day: prevMonthDays - i, offset: -1 })
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      cells.push({ day: d, offset: 0 })
+    }
+    let nextDay = 1
+    while (cells.length % 7 !== 0) {
+      cells.push({ day: nextDay++, offset: 1 })
+    }
     return cells
   }, [viewYear, viewMonth])
 
@@ -334,8 +383,30 @@ export default function TravelCalendarSection({
       if (!map.has(day)) map.set(day, [])
       map.get(day).push({ ev, kind })
     }
-    for (const ev of events || []) {
-      pushDay(parseDdmmyyyy(ev.travel_date), ev, 'depart')
+    const list = events || []
+    const hasEarlierOutbound = (ev) => {
+      const evDt = parseDdmmyyyy(ev.travel_date)
+      const from = (ev.travel_from || '').trim().toUpperCase()
+      const to = (ev.travel_to || '').trim().toUpperCase()
+      const name = (ev.passenger_name || '').trim().toLowerCase()
+      if (!evDt || !from || !to || from === to || !name) return false
+      return list.some((other) => {
+        if (other.id === ev.id) return false
+        const otherDt = parseDdmmyyyy(other.travel_date)
+        if (!otherDt || otherDt > evDt) return false
+        const oFrom = (other.travel_from || '').trim().toUpperCase()
+        const oTo = (other.travel_to || '').trim().toUpperCase()
+        const oName = (other.passenger_name || '').trim().toLowerCase()
+        return oName === name && oFrom === to && oTo === from
+      })
+    }
+    for (const ev of list) {
+      const isRet = ev.trip_type === 'return_only' || (ev.trip_type !== 'round_trip' && hasEarlierOutbound(ev))
+      pushDay(
+        parseDdmmyyyy(ev.travel_date),
+        ev,
+        isRet ? 'return' : 'depart'
+      )
       if (ev.return_date) {
         pushDay(parseDdmmyyyy(ev.return_date), ev, 'return')
       }
@@ -401,17 +472,16 @@ export default function TravelCalendarSection({
   }, [events, upcomingEvents, searchQuery, selectedDateLabel, scheduleScope, viewYear, viewMonth])
 
   useEffect(() => {
-    if (showAddForm || viewingEvent) return
-    const withFlights = filteredEvents.filter(
+    if (showAddForm || viewingEvent) return undefined
+    const targetList = schedulesOnly ? filteredEvents : upcomingEvents
+    const withFlights = targetList.filter(
       (ev) => (ev.flight_number || '').trim() || (ev.return_flight_number || '').trim()
     )
-    if (withFlights.length === 0) return
-    handleCheckLiveFlights(withFlights)
-    const timer = setInterval(() => {
+    if (withFlights.length === 0) return undefined
+    return scheduleDailyFlightSlotChecks(() => {
       handleCheckLiveFlights(withFlights)
-    }, 5 * 60 * 1000)
-    return () => clearInterval(timer)
-  }, [filteredEvents, showAddForm, viewingEvent, handleCheckLiveFlights])
+    })
+  }, [schedulesOnly, filteredEvents, upcomingEvents, showAddForm, viewingEvent, handleCheckLiveFlights])
 
   const handleCustomerPick = (id) => {
     setSelectedCustomerId(id)
@@ -433,6 +503,40 @@ export default function TravelCalendarSection({
     setTicketZoom(1)
     setTicketRotation(0)
     setTicketPan({ x: 0, y: 0 })
+    setTicketMoveMode(false)
+
+    if (!file.type || !file.type.startsWith('image/')) {
+      renderPdfToImages(file)
+        .then(async (pages) => {
+          if (pages.length > 0) {
+            setTicketPages(pages)
+            setTicketPageIndex(0)
+            setTicketPreviewImage(pages[0].preview_url)
+            return
+          }
+          throw new Error('No pages rendered')
+        })
+        .catch(async () => {
+          try {
+            const previewForm = new FormData()
+            previewForm.append('file', file)
+            const pResp = await apiFetch('/api/pdf-preview', { method: 'POST', body: previewForm })
+            if (pResp.ok) {
+              const pData = await pResp.json()
+              const pagesForViewer = Array.isArray(pData?.pages) ? pData.pages : []
+              if (pagesForViewer.length > 0) {
+                setTicketPages(pagesForViewer)
+                setTicketPageIndex(0)
+                if (pagesForViewer[0]?.preview_url) {
+                  setTicketPreviewImage(pagesForViewer[0].preview_url)
+                }
+              }
+            }
+          } catch {
+            // fallback to embed
+          }
+        })
+    }
 
     const reader = new FileReader()
     reader.onload = () => {
@@ -491,7 +595,12 @@ export default function TravelCalendarSection({
       if (t.return_date) setReturnDate(t.return_date)
       if (t.departure_time) setDepartureTime(t.departure_time)
       if (t.arrival_time) setArrivalTime(t.arrival_time)
-      if (t.issue_from) setIssueFrom(t.issue_from)
+      if (t.issue_from) {
+        setIssueFrom(t.issue_from)
+      } else if (t.flight) {
+        const inferred = inferCompanyFromFlight(t.flight, issueFrom)
+        if (inferred) setIssueFrom(inferred)
+      }
       if (t.notes) setNotes(t.notes)
       if (t.is_round_trip || t.return_date || t.return_flight) {
         setTripType('round_trip')
@@ -510,43 +619,17 @@ export default function TravelCalendarSection({
       setIsScanningTicket(false)
       if (ticketInputRef.current) ticketInputRef.current.value = ''
     }
-
-    if (!file.type || !file.type.startsWith('image/')) {
-      try {
-        const previewForm = new FormData()
-        previewForm.append('file', file)
-        previewForm.append('page_index', '0')
-        previewForm.append('rotation', '0')
-        previewForm.append('auto_orient', 'true')
-        previewForm.append('enhance', 'false')
-        previewForm.append('scan_all_pages', 'true')
-        const pResp = await apiFetch('/api/scan', { method: 'POST', body: previewForm })
-        if (pResp.ok) {
-          const pData = await pResp.json()
-          const results = Array.isArray(pData?.results) ? pData.results : []
-          const rawPreviews = Array.isArray(pData?.page_previews) ? pData.page_previews : []
-          const pagesForViewer = rawPreviews.length > 0 ? rawPreviews : results
-          if (pagesForViewer.length > 0) {
-            setTicketPages(pagesForViewer)
-            setTicketPageIndex(0)
-            if (pagesForViewer[0]?.preview_url) {
-              setTicketPreviewImage(pagesForViewer[0].preview_url)
-            }
-          }
-        }
-      } catch {
-        // fallback to PDF filename/embed
-      }
-    }
   }
 
   const startEditingEvent = (ev) => {
     if (!ev) return
     const cleanId = String(ev.id || '').replace(/-return$/, '')
     const baseEv = (events || []).find((item) => item.id === cleanId) || ev
-    const matchedCustomer = baseEv.passport_number
-      ? (records || []).find((r) => r.passport_number === baseEv.passport_number)
-      : null
+    const matchedCustomer =
+      (baseEv.client_id && (records || []).find((r) => r.id === baseEv.client_id)) ||
+      (baseEv.passport_number
+        ? (records || []).find((r) => r.passport_number === baseEv.passport_number)
+        : null)
     const hasRet = Boolean(
       baseEv.trip_type === 'round_trip' ||
         baseEv.return_date ||
@@ -572,7 +655,13 @@ export default function TravelCalendarSection({
     setArrivalTime(baseEv.arrival_time || '')
     setIssueFrom(baseEv.issue_from || '')
     setNotes(baseEv.notes || '')
-    setTripType(hasRet ? 'round_trip' : 'one_way')
+    setTripType(
+      baseEv.trip_type === 'return_only'
+        ? 'return_only'
+        : hasRet
+          ? 'round_trip'
+          : 'one_way'
+    )
     setReturnFlightNumber(baseEv.return_flight_number || '')
     setReturnPnr(baseEv.return_pnr || '')
     setReturnFrom(baseEv.return_from || '')
@@ -639,6 +728,10 @@ export default function TravelCalendarSection({
       )
       return
     }
+    if (!['Aerticket', 'Alhind', 'TBO'].includes(issueFrom)) {
+      const inferred = inferCompanyFromFlight(flightNumber, issueFrom)
+      if (inferred) setIssueFrom(inferred)
+    }
     setTicketError('')
     setIsVerified(true)
   }
@@ -658,7 +751,31 @@ export default function TravelCalendarSection({
     const toVal = travelTo.trim()
     const routeLabel =
       fromVal && toVal ? `${fromVal} → ${toVal}` : toVal || fromVal
-    const refCustomer = (records || []).find((r) => r.id === selectedCustomerId)
+    let refCustomer = (records || []).find((r) => r.id === selectedCustomerId)
+    const cleanedPax = passengersList.map((s) => String(s || '').trim()).filter(Boolean)
+    const paxNames = cleanedPax.length > 0 ? cleanedPax : [passengerName.trim()]
+    if (!editingEventId && !refCustomer && onQuickSaveDomesticCustomer) {
+      const headSaved = onQuickSaveDomesticCustomer({
+        name: passengerName.trim(),
+        familyRole: paxNames.length > 1 ? 'Head' : '',
+      })
+      if (headSaved?.id) {
+        refCustomer = headSaved
+        if (paxNames.length > 1) {
+          const headFullName = [headSaved.first_name, headSaved.last_name].filter(Boolean).join(' ')
+          paxNames.slice(1).forEach((subName) => {
+            if (subName && subName.trim().toLowerCase() !== passengerName.trim().toLowerCase()) {
+              onQuickSaveDomesticCustomer({
+                name: subName.trim(),
+                familyRole: 'Member',
+                familyHeadId: headSaved.id,
+                familyHeadName: headFullName,
+              })
+            }
+          })
+        }
+      }
+    }
     const existingEv = editingEventId
       ? (events || []).find((item) => item.id === editingEventId)
       : null
@@ -666,9 +783,13 @@ export default function TravelCalendarSection({
       ...(existingEv || {}),
       id: editingEventId || `trv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       passenger_name: passengerName.trim(),
-      passenger_count: Math.max(1, Number(passengerCount) || 1),
-      passengers: passengersList.length > 0 ? passengersList : [passengerName.trim()],
+      passenger_count: Math.max(1, Number(passengerCount) || paxNames.length || 1),
+      passengers: paxNames,
       passport_number: refCustomer?.passport_number || existingEv?.passport_number || '',
+      client_id: refCustomer?.id || existingEv?.client_id || '',
+      client_name: refCustomer
+        ? [refCustomer.first_name, refCustomer.last_name].filter(Boolean).join(' ')
+        : existingEv?.client_name || '',
       flight_number: flightNumber.trim().toUpperCase(),
       travel_from: fromVal,
       travel_to: toVal,
@@ -854,7 +975,11 @@ export default function TravelCalendarSection({
                     : 'bg-blue-100 text-blue-800'
                 }`}
               >
-                {hasReturn ? 'Round Trip' : 'One Way'}
+                {viewingEvent.trip_type === 'return_only'
+                  ? 'Return'
+                  : hasReturn
+                    ? 'Round Trip'
+                    : 'Onward (One Way)'}
               </span>
               {viewingEvent.issue_from && (
                 <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-800">
@@ -1049,25 +1174,18 @@ export default function TravelCalendarSection({
     <div className="space-y-4">
       {!schedulesOnly && (
         <>
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Dashboard</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowAddForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{showAddForm ? 'Close Form' : 'Air Ticket'}</span>
-            </button>
-          </div>
+          {showAddForm && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Close Form</span>
+              </button>
+            </div>
+          )}
 
           {showAddForm && (
         <form
@@ -1084,14 +1202,19 @@ export default function TravelCalendarSection({
                     ticketPreviewImage ||
                     (ticketDocDataUrl && ticketDocDataUrl.startsWith('data:image/'))) && (
                     <div className="mr-1 inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1 py-0.5 text-[11px]">
-                      {ticketZoom > 1 && (
-                        <span
-                          className="inline-flex items-center px-1 text-[#2474E5]"
-                          title="Drag image to move"
-                        >
-                          <Move className="h-3 w-3" />
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setTicketMoveMode((m) => !m)}
+                        className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-semibold transition ${
+                          ticketMoveMode || ticketZoom > 1
+                            ? 'bg-blue-50 text-[#2474E5] ring-1 ring-blue-200'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                        title="Move / Drag Cursor"
+                      >
+                        <Move className="h-3 w-3" />
+                        <span>Move</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -1125,6 +1248,7 @@ export default function TravelCalendarSection({
                           setTicketZoom(1)
                           setTicketRotation(0)
                           setTicketPan({ x: 0, y: 0 })
+
                         }}
                         className="rounded p-0.5 text-slate-600 hover:bg-slate-100"
                         title="Reset Zoom & Rotation"
@@ -1162,6 +1286,7 @@ export default function TravelCalendarSection({
                               }
                               setTicketZoom(1)
                               setTicketPan({ x: 0, y: 0 })
+
                             }}
                             className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
                             title="Previous Page"
@@ -1182,6 +1307,7 @@ export default function TravelCalendarSection({
                               }
                               setTicketZoom(1)
                               setTicketPan({ x: 0, y: 0 })
+
                             }}
                             className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
                             title="Next Page"
@@ -1197,14 +1323,13 @@ export default function TravelCalendarSection({
                     <select
                       aria-label="Issued From"
                       title="Issued From (Portal)"
-                      value={issueFrom}
+                      value={issueFrom || 'Air India'}
                       onChange={(e) => {
                         setIssueFrom(e.target.value)
                         setIsVerified(false)
                       }}
                       className="rounded-lg border-2 border-[#2474E5] bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#1d4ed8] shadow-xs focus:outline-none focus:ring-2 focus:ring-blue-300"
                     >
-                      <option value="">Issued From</option>
                       {ISSUE_FROM_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
                           {opt}
@@ -1245,6 +1370,7 @@ export default function TravelCalendarSection({
                         setTicketError('')
                         setTicketZoom(1)
                         setTicketPan({ x: 0, y: 0 })
+
                       }}
                       className="inline-flex items-center rounded-md border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
                       title="Remove Ticket"
@@ -1292,7 +1418,7 @@ export default function TravelCalendarSection({
                   })
                 }}
                 onMouseDown={(e) => {
-                  if (ticketZoom <= 1) return
+                  if (!ticketMoveMode && ticketZoom <= 1) return
                   setIsTicketDragging(true)
                   ticketDragStartRef.current = {
                     x: e.clientX - ticketPan.x,
@@ -1300,7 +1426,7 @@ export default function TravelCalendarSection({
                   }
                 }}
                 onMouseMove={(e) => {
-                  if (!isTicketDragging || ticketZoom <= 1) return
+                  if (!isTicketDragging || (!ticketMoveMode && ticketZoom <= 1)) return
                   setTicketPan({
                     x: e.clientX - ticketDragStartRef.current.x,
                     y: e.clientY - ticketDragStartRef.current.y,
@@ -1313,7 +1439,7 @@ export default function TravelCalendarSection({
                     ? 'border-[#2474E5] bg-blue-50/70'
                     : 'border-slate-300 bg-white'
                 } ${
-                  ticketZoom > 1
+                  ticketMoveMode || ticketZoom > 1
                     ? isTicketDragging
                       ? 'cursor-grabbing'
                       : 'cursor-grab'
@@ -1389,6 +1515,7 @@ export default function TravelCalendarSection({
                         }
                         setTicketZoom(1)
                         setTicketPan({ x: 0, y: 0 })
+
                       }}
                       className="absolute left-2 top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-700 shadow-md transition hover:bg-[#2474E5] hover:text-white"
                       title="Previous Page"
@@ -1406,6 +1533,7 @@ export default function TravelCalendarSection({
                         }
                         setTicketZoom(1)
                         setTicketPan({ x: 0, y: 0 })
+
                       }}
                       className="absolute right-2 top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-700 shadow-md transition hover:bg-[#2474E5] hover:text-white"
                       title="Next Page"
@@ -1446,7 +1574,21 @@ export default function TravelCalendarSection({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    One Way
+                    Onward
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTripType('return_only')
+                      setIsVerified(false)
+                    }}
+                    className={`rounded-md px-2 py-0.5 transition ${
+                      tripType === 'return_only'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Return
                   </button>
                   <button
                     type="button"
@@ -1504,20 +1646,49 @@ export default function TravelCalendarSection({
               />
             </div>
 
-            {passengersList.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 sm:col-span-12">
+            {(passengerCount > 1 || passengersList.length > 1) && (
+              <div className="flex flex-col gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 sm:col-span-12">
                 <span className="text-[11px] font-bold text-slate-600">
-                  Passengers ({passengersList.length}):
+                  Passengers ({Math.max(passengerCount, passengersList.length)}):
                 </span>
-                {passengersList.map((pName, idx) => (
-                  <span
-                    key={`${pName}-${idx}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-800"
-                  >
-                    <span className="text-[#2474E5]">{idx + 1}.</span>
-                    <span>{pName}</span>
-                  </span>
-                ))}
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {Array.from({ length: Math.max(passengerCount, passengersList.length) }).map((_, idx) => {
+                    const val =
+                      passengersList[idx] !== undefined
+                        ? passengersList[idx]
+                        : idx === 0
+                          ? passengerName
+                          : ''
+                    return (
+                      <div key={idx} className="flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-2 py-1">
+                        <span className="text-[11px] font-bold text-[#2474E5]">{idx + 1}.</span>
+                        <input
+                          type="text"
+                          value={val}
+                          onChange={(e) => {
+                            const nextVal = e.target.value
+                            const nextArr = Array.from({
+                              length: Math.max(passengerCount, passengersList.length),
+                            }).map((__, i) =>
+                              i === idx
+                                ? nextVal
+                                : passengersList[i] !== undefined
+                                  ? passengersList[i]
+                                  : i === 0
+                                    ? passengerName
+                                    : ''
+                            )
+                            setPassengersList(nextArr)
+                            if (idx === 0) setPassengerName(nextVal)
+                            setIsVerified(false)
+                          }}
+                          placeholder={`Passenger ${idx + 1} full name`}
+                          className="w-full bg-transparent text-[11px] font-semibold text-slate-800 focus:outline-none"
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
             )}
 
@@ -1740,7 +1911,7 @@ export default function TravelCalendarSection({
                   const chosen = (records || []).find((r) => r.id === selectedCustomerId)
                   const label = chosen
                     ? `${[chosen.first_name, chosen.last_name].filter(Boolean).join(' ')} (${
-                        chosen.passport_number || 'No PP'
+                        chosen.passport_number || 'Domestic • No Passport'
                       })`
                     : 'Selected Client'
                   return (
@@ -1763,18 +1934,37 @@ export default function TravelCalendarSection({
                 })()
               ) : (
                 <>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={clientSearchQuery}
-                      onChange={(e) => setClientSearchQuery(e.target.value)}
-                      placeholder="Search client..."
-                      className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                    />
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={clientSearchQuery}
+                        onChange={(e) => setClientSearchQuery(e.target.value)}
+                        placeholder="Search client or add domestic..."
+                        className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    {onQuickSaveDomesticCustomer && (clientSearchQuery.trim() || passengerName.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nameToSave = (clientSearchQuery.trim() || passengerName.trim())
+                          const saved = onQuickSaveDomesticCustomer({ name: nameToSave })
+                          if (saved?.id) {
+                            handleCustomerPick(saved.id)
+                            setClientSearchQuery('')
+                          }
+                        }}
+                        className="shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                        title="Save passenger as Domestic Client without passport"
+                      >
+                        + Domestic (No PP)
+                      </button>
+                    )}
                   </div>
                   {clientSearchQuery.trim() && (
-                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-40 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
+                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
                       {(() => {
                         const q = clientSearchQuery.trim().toLowerCase()
                         const matches = (records || []).filter((r) =>
@@ -1784,31 +1974,54 @@ export default function TravelCalendarSection({
                             .toLowerCase()
                             .includes(q)
                         )
-                        if (matches.length === 0) {
-                          return (
-                            <p className="px-3 py-2 text-xs text-slate-400">
-                              No matching client found.
-                            </p>
-                          )
-                        }
-                        return matches.slice(0, 15).map((r) => (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => {
-                              handleCustomerPick(r.id)
-                              setClientSearchQuery('')
-                            }}
-                            className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-slate-700 hover:bg-blue-50"
-                          >
-                            <span>
-                              {[r.first_name, r.last_name].filter(Boolean).join(' ')}
-                            </span>
-                            <span className="font-mono text-[11px] text-slate-500">
-                              {r.passport_number || 'No PP'}
-                            </span>
-                          </button>
-                        ))
+                        return (
+                          <>
+                            {matches.length === 0 ? (
+                              <p className="px-3 py-2 text-xs text-slate-400">
+                                No matching client found.
+                              </p>
+                            ) : (
+                              matches.slice(0, 15).map((r) => (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => {
+                                    handleCustomerPick(r.id)
+                                    setClientSearchQuery('')
+                                  }}
+                                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-slate-700 hover:bg-blue-50"
+                                >
+                                  <span>
+                                    {[r.first_name, r.last_name].filter(Boolean).join(' ')}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-slate-500">
+                                    {r.passport_number || 'Domestic • No PP'}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                            {onQuickSaveDomesticCustomer && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const saved = onQuickSaveDomesticCustomer({
+                                    name: clientSearchQuery.trim(),
+                                  })
+                                  if (saved?.id) {
+                                    handleCustomerPick(saved.id)
+                                    setClientSearchQuery('')
+                                  }
+                                }}
+                                className="flex w-full items-center justify-between bg-emerald-50/70 px-3 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                              >
+                                <span>
+                                  + Save &quot;{clientSearchQuery.trim()}&quot; as Domestic Client
+                                </span>
+                                <span className="text-[10px] font-medium">No Passport</span>
+                              </button>
+                            )}
+                          </>
+                        )
                       })()}
                     </div>
                   )}
@@ -1839,7 +2052,12 @@ export default function TravelCalendarSection({
             {!isVerified ? (
               <span className="mr-auto text-xs font-medium text-amber-700">
                 Verify {passengerCount} passenger(s) &bull;{' '}
-                {tripType === 'round_trip' ? 'Round Trip' : 'One Way'} before saving.
+                {tripType === 'round_trip'
+                  ? 'Round Trip'
+                  : tripType === 'return_only'
+                    ? 'Return'
+                    : 'Onward (One Way)'}{' '}
+                before saving.
               </span>
             ) : (
               <span className="mr-auto text-xs font-semibold text-emerald-700">
@@ -1889,6 +2107,7 @@ export default function TravelCalendarSection({
                 setTicketError('')
                 setTicketZoom(1)
                 setTicketPan({ x: 0, y: 0 })
+
                 setIsVerified(false)
                 if (ticketInputRef.current) ticketInputRef.current.value = ''
                 try {
@@ -1929,26 +2148,41 @@ export default function TravelCalendarSection({
       {/* Calendar Month Grid */}
       {!showAddForm && (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-              <CalendarDays className="h-4 w-4" />
+        <div className="mb-4 flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+              <CalendarDays className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900">
                 Travel Calendar — {monthLabel}
               </h2>
-              <p className="text-xs text-slate-500">
-                {(events || []).length} total scheduled trip(s)
-              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddForm(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Air Ticket</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-[#1d63dc] to-[#2b7fff] px-4 py-2.5 text-white shadow-xs">
+          <span className="inline-flex items-center gap-2 text-sm font-bold tracking-wide">
+            <Plane className="h-4 w-4 -rotate-12" />
+            {monthLabel}
+          </span>
+
+          <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/25 bg-white/10 divide-x divide-white/20">
             <button
               type="button"
               onClick={prevMonth}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+              className="p-1.5 text-white transition hover:bg-white/20"
               title="Previous Month"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -1960,14 +2194,14 @@ export default function TravelCalendarSection({
                 setViewMonth(today.getMonth())
                 setSelectedDay(today.getDate())
               }}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="px-3 py-1 text-xs font-semibold text-white transition hover:bg-white/20"
             >
               Today
             </button>
             <button
               type="button"
               onClick={nextMonth}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+              className="p-1.5 text-white transition hover:bg-white/20"
               title="Next Month"
             >
               <ChevronRight className="h-4 w-4" />
@@ -1975,18 +2209,38 @@ export default function TravelCalendarSection({
           </div>
         </div>
 
-        <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase text-slate-400">
-          {WEEKDAYS.map((d) => (
-            <div key={d} className="py-1.5">
+        <div className="mb-1.5 grid grid-cols-7 gap-2 text-center text-[10.5px] font-bold uppercase tracking-widest text-slate-400">
+          {WEEKDAYS.map((d, i) => (
+            <div
+              key={d}
+              className={`py-1 ${i === 0 || i === 6 ? 'text-sky-600/80' : 'text-slate-400'}`}
+            >
               {d}
             </div>
           ))}
         </div>
 
-        <div className="grid grid-cols-7 gap-1">
-          {calendarCells.map((day, idx) => {
-            if (!day) {
-              return <div key={`empty-${idx}`} className="min-h-[76px] rounded-lg bg-slate-50/40" />
+        <div className="grid grid-cols-7 gap-2">
+          {calendarCells.map((cell, idx) => {
+            const { day, offset } = cell
+            if (offset !== 0) {
+              const targetDate = new Date(viewYear, viewMonth + offset, day)
+              return (
+                <button
+                  key={`adj-${offset}-${day}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setViewYear(targetDate.getFullYear())
+                    setViewMonth(targetDate.getMonth())
+                    setSelectedDay(day)
+                  }}
+                  className="flex min-h-[92px] w-full flex-col rounded-xl border border-slate-100/80 bg-slate-50/50 p-2 text-left opacity-55 transition hover:border-slate-200 hover:bg-slate-50 hover:opacity-80"
+                >
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[11px] font-semibold text-slate-400">
+                    {day}
+                  </span>
+                </button>
+              )
             }
             const dayEvents = eventsByDay.get(day) || []
             const isToday =
@@ -1995,6 +2249,17 @@ export default function TravelCalendarSection({
               viewYear === today.getFullYear()
 
             const isSelected = selectedDay === day
+            const cellDate = new Date(
+              viewYear,
+              viewMonth,
+              day
+            )
+            const todayStart = new Date(
+              today.getFullYear(),
+              today.getMonth(),
+              today.getDate()
+            )
+            const isPastDay = cellDate < todayStart
 
             return (
               <button
@@ -2004,56 +2269,69 @@ export default function TravelCalendarSection({
                   const nextDay = selectedDay === day ? null : day
                   setSelectedDay(nextDay)
                 }}
-                className={`min-h-[76px] w-full rounded-lg border p-1.5 text-left transition hover:border-blue-300 ${
+                className={`flex min-h-[92px] w-full flex-col rounded-xl border p-2 text-left transition focus:outline-none ${
                   isSelected
-                    ? 'border-blue-500 bg-blue-50/70 ring-2 ring-blue-400/50'
+                    ? 'border-[#1d6ce0] bg-blue-50/90 shadow-sm ring-2 ring-[#1d6ce0]/30'
                     : isToday
-                      ? 'border-blue-400 bg-blue-50/40'
+                      ? 'border-[#1d6ce0] border-t-[3px] bg-sky-50/50 shadow-xs'
                       : dayEvents.length > 0
-                        ? 'border-indigo-200 bg-indigo-50/20'
-                        : 'border-slate-100 bg-white'
+                        ? 'border-sky-200/90 border-t-[3px] border-t-[#2474E5] bg-white shadow-2xs hover:bg-sky-50/30'
+                        : 'border-slate-100 bg-white hover:border-slate-200 hover:bg-slate-50/60'
                 }`}
               >
-                <span
-                  className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                    isToday ? 'bg-blue-600 text-white' : 'text-slate-700'
-                  }`}
-                >
-                  {day}
-                </span>
-                <div className="mt-1 space-y-0.5">
+                <div className="flex w-full items-center justify-between">
+                  <span
+                    className={`inline-flex h-6 w-6 items-center justify-center rounded-lg text-[11px] font-bold ${
+                      isToday
+                        ? 'bg-[#1d6ce0] text-white shadow-2xs'
+                        : isSelected
+                          ? 'bg-blue-100 text-[#1d6ce0]'
+                          : 'text-slate-800'
+                    }`}
+                  >
+                    {day}
+                  </span>
+                  {isToday && (
+                    <span className="rounded-full bg-[#1d6ce0]/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-[#1d6ce0]">
+                      Today
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-1.5 w-full space-y-1">
                   {dayEvents.slice(0, 2).map(({ ev, kind }) => {
-                    const cellDate = new Date(viewYear, viewMonth, day)
-                    const todayStart = new Date(
-                      today.getFullYear(),
-                      today.getMonth(),
-                      today.getDate()
-                    )
-                    const isPastDay = cellDate < todayStart
+                    const isReturnPill = kind === 'return' || ev.trip_type === 'return_only'
+                    const destCode =
+                      kind === 'return'
+                        ? ev.return_to || ev.travel_from
+                        : ev.travel_to || ev.destination
                     return (
-                    <div
-                      key={`${ev.id}-${kind}`}
-                      className={`truncate rounded px-1 py-0.5 text-[10px] font-semibold ${
-                        isPastDay
-                          ? 'bg-[#F5E6D3] text-[#7C4A21]'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                      title={`${kind === 'return' ? 'Return' : 'Travel'}: ${ev.passenger_name}${
-                        kind === 'return'
-                          ? ev.return_to
-                            ? ` → ${ev.return_to}`
-                            : ''
-                          : ev.travel_to || ev.destination
-                            ? ` → ${ev.travel_to || ev.destination}`
-                            : ''
-                      }`}
-                    >
-                      {kind === 'return' ? `↩ ${ev.passenger_name}` : ev.passenger_name}
-                    </div>
+                      <div
+                        key={`${ev.id}-${kind}`}
+                        className={`flex items-center justify-between gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          isPastDay
+                            ? 'border-[#DFC5A6] bg-[#F5E6D3] text-[#7C4A21]'
+                            : isToday
+                              ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                              : 'border-amber-300 bg-amber-100 text-amber-900'
+                        }`}
+                        title={`${isReturnPill ? 'Return' : 'Travel'}: ${ev.passenger_name}${
+                          destCode ? ` → ${destCode}` : ''
+                        }`}
+                      >
+                        <span className="truncate">
+                          {isReturnPill ? `↩ ${ev.passenger_name}` : `✈ ${ev.passenger_name}`}
+                        </span>
+                        {destCode && (
+                          <span className="shrink-0 font-mono text-[8.5px] font-bold opacity-80">
+                            {destCode}
+                          </span>
+                        )}
+                      </div>
                     )
                   })}
                   {dayEvents.length > 2 && (
-                    <div className="text-[10px] font-semibold text-slate-500">
+                    <div className="px-1 text-[9.5px] font-semibold text-[#1d6ce0]">
                       +{dayEvents.length - 2} more
                     </div>
                   )}
@@ -2066,6 +2344,137 @@ export default function TravelCalendarSection({
       )}
         </>
       )}
+
+      {/* Present & Future Flight Time Change Reports in Travel Calendar */}
+      {!schedulesOnly && !showAddForm && (() => {
+        const todayStart = new Date()
+        todayStart.setHours(0, 0, 0, 0)
+        const timeChangeReports = []
+        for (const ev of upcomingEvents) {
+          const depDate = parseDdmmyyyy(ev.travel_date)
+          const outLive = liveFlightResults[ev.id]
+          if (outLive?.changed && (!depDate || depDate >= todayStart)) {
+            timeChangeReports.push({
+              key: `${ev.id}-out`,
+              event: ev,
+              leg: 'Onward',
+              flightNumber: ev.flight_number || '',
+              dateStr: ev.travel_date || '',
+              scheduledTime: `${ev.departure_time || '—'}${ev.arrival_time ? ` – ${ev.arrival_time}` : ''}`,
+              live: outLive,
+            })
+          }
+          const retDate = parseDdmmyyyy(ev.return_date || ev.travel_date)
+          const retLive = liveFlightResults[`${ev.id}-return`]
+          if (retLive?.changed && (!retDate || retDate >= todayStart)) {
+            timeChangeReports.push({
+              key: `${ev.id}-ret`,
+              event: ev,
+              leg: 'Return',
+              flightNumber: ev.return_flight_number || ev.flight_number || '',
+              dateStr: ev.return_date || ev.travel_date || '',
+              scheduledTime: `${ev.return_departure_time || '—'}${ev.return_arrival_time ? ` – ${ev.return_arrival_time}` : ''}`,
+              live: retLive,
+            })
+          }
+        }
+        if (timeChangeReports.length === 0) return null
+        return (
+          <section className="rounded-2xl border border-orange-300 bg-orange-50/70 p-4 shadow-sm sm:p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-orange-600" />
+                <h3 className="text-sm font-bold text-orange-950">
+                  Present &amp; Future Flight Time Change Reports ({timeChangeReports.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={liveCheckLoading}
+                onClick={() => handleCheckLiveFlights(upcomingEvents)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-orange-900 hover:bg-orange-100 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3 w-3 ${liveCheckLoading ? 'animate-spin' : ''}`} />
+                <span>{liveCheckLoading ? 'Checking...' : 'Refresh Live'}</span>
+              </button>
+            </div>
+            <div className="space-y-2">
+              {timeChangeReports.map((rep) => {
+                const alertKey = `${rep.event.id}:${rep.live.message || ''}`
+                const ackEntry = findAckEntry(alertKey)
+                const isAck = Boolean(ackEntry)
+                return (
+                  <div
+                    key={rep.key}
+                    className="flex flex-col gap-2 rounded-xl border border-orange-200 bg-white p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-900">
+                          {rep.event.passenger_name || 'Passenger'}
+                        </span>
+                        {rep.flightNumber && (
+                          <span className="rounded bg-orange-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-orange-900">
+                            {rep.flightNumber}
+                          </span>
+                        )}
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                          {rep.leg} • {rep.dateStr}
+                        </span>
+                        {isAck && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            Acknowledged{ackEntry?.by ? ` by ${ackEntry.by}` : ''}
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-semibold text-orange-800">{rep.live.message}</p>
+                      <p className="text-[11px] text-slate-600">
+                        Scheduled: <span className="font-medium">{rep.scheduledTime}</span>
+                        {rep.live.live_departure_time && (
+                          <>
+                            {' • '}Live:{' '}
+                            <span className="font-bold text-orange-700">
+                              {rep.live.live_departure_time}
+                              {rep.live.live_arrival_time ? ` – ${rep.live.live_arrival_time}` : ''}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEventDetails(rep.event)}
+                        className="rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-orange-700"
+                      >
+                        View
+                      </button>
+                      <a
+                        href={rep.live.google_url || getGoogleFlightUrl(rep.flightNumber, rep.dateStr)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-1 text-[11px] font-semibold text-orange-900 hover:bg-orange-100"
+                      >
+                        <span>Google</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      {!isAck && onAcknowledgeFlightAlert && (
+                        <button
+                          type="button"
+                          onClick={() => openAcknowledgeModal(rep.event, alertKey, rep.live.message)}
+                          className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          Acknowledge
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })()}
 
       {/* All Travel Schedules List */}
       {!showAddForm && (

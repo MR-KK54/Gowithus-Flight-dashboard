@@ -12,7 +12,8 @@ import {
   MapPin,
   Ticket,
 } from 'lucide-react'
-import { apiFetch } from '../lib/supabase'
+import { apiFetch, scheduleDailyFlightSlotChecks } from '../lib/supabase'
+import { isInternationalRoute } from './BoardingPassSection'
 import { normalizeVisaStage } from './VisaSection'
 
 function parseDepartureTimestamp(dateStr, timeStr) {
@@ -237,7 +238,7 @@ export default function DashboardSection({
     const boardingPassAlerts = []
     for (const ev of travelEvents || []) {
       const outTs = parseDepartureTimestamp(ev.travel_date, ev.departure_time)
-      if (outTs !== null) {
+      if (outTs !== null && !isInternationalRoute(ev.travel_from, ev.travel_to || ev.destination)) {
         const hoursLeft = (outTs - nowMs) / (1000 * 60 * 60)
         if (hoursLeft >= 0 && hoursLeft <= 48) {
           boardingPassAlerts.push({
@@ -261,7 +262,10 @@ export default function DashboardSection({
 
       if (ev.return_date) {
         const retTs = parseDepartureTimestamp(ev.return_date, ev.return_departure_time)
-        if (retTs !== null) {
+        if (
+          retTs !== null &&
+          !isInternationalRoute(ev.return_from || ev.travel_to, ev.return_to || ev.travel_from)
+        ) {
           const hoursLeft = (retTs - nowMs) / (1000 * 60 * 60)
           if (hoursLeft >= 0 && hoursLeft <= 48) {
             boardingPassAlerts.push({
@@ -356,11 +360,9 @@ export default function DashboardSection({
 
   useEffect(() => {
     if (analytics.upcomingTrips.length === 0) return undefined
-    handleCheckLiveFlights(analytics.upcomingTrips)
-    const timer = setInterval(() => {
+    return scheduleDailyFlightSlotChecks(() => {
       handleCheckLiveFlights(analytics.upcomingTrips)
-    }, 5 * 60 * 1000)
-    return () => clearInterval(timer)
+    })
   }, [analytics.upcomingTrips, handleCheckLiveFlights])
 
   const maxSeriesVal = Math.max(
@@ -541,18 +543,18 @@ export default function DashboardSection({
             subTab === 'dashboard' ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
           }`}
         >
-          <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-              <div className="flex items-center gap-2">
-                <CalendarDays className="h-4 w-4 text-[#2474E5]" />
-                <h3 className="text-sm font-bold text-slate-800">
+          <section className="flex flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <CalendarDays className="h-4 w-4 shrink-0 text-[#2474E5]" />
+                <h3 className="truncate text-sm font-bold text-slate-800">
                   Travel Calendar
                 </h3>
-                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
+                <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
                   Within 7 Days
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {analytics.upcomingTrips.length > 0 && (
                   <>
                     <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
@@ -591,42 +593,27 @@ export default function DashboardSection({
               </div>
             </div>
 
-            {analytics.upcomingTrips.some((ev) => {
-              const live = liveFlightMap[ev.id]
-              if (!live?.changed) return false
-              const baseId = String(ev.id).replace(/-return$/, '')
-              const alertKey = `${baseId}:${live.message || ''}`
-              return !acknowledgedFlightAlerts.some((item) =>
-                typeof item === 'string' ? item === alertKey : item?.key === alertKey
+            {(() => {
+              const changedTrips = analytics.upcomingTrips.filter((ev) =>
+                Boolean(liveFlightMap[ev.id]?.changed)
               )
-            }) && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50/90 px-3 py-2 text-xs text-red-900">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-                  <span>
-                    <strong>Flight Timing / Date Change Alert:</strong> One or more flights differ from the saved schedule.
-                  </span>
+              return changedTrips.length === 0 ? (
+                <div className="py-8 text-center">
+                  <p className="text-xs text-slate-400">
+                    No flight date or time changes detected.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onViewTravelCalendar?.()}
+                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#2474E5] hover:underline"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    <span>Open Travel Calendar</span>
+                  </button>
                 </div>
-              </div>
-            )}
-
-            {analytics.upcomingTrips.length === 0 ? (
-              <div className="py-8 text-center">
-                <p className="text-xs text-slate-400">
-                  No flights scheduled within the next 7 days.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onViewTravelCalendar?.()}
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#2474E5] hover:underline"
-                >
-                  <CalendarDays className="h-3.5 w-3.5" />
-                  <span>Open Travel Calendar</span>
-                </button>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {analytics.upcomingTrips.map((ev) => {
+              ) : (
+                <div className="space-y-2">
+                  {changedTrips.map((ev) => {
                   const live = liveFlightMap[ev.id]
                   const baseId = String(ev.id).replace(/-return$/, '')
                   const alertKey = live?.changed ? `${baseId}:${live.message || ''}` : ''
@@ -637,114 +624,130 @@ export default function DashboardSection({
                     : null
                   const isAcknowledged = Boolean(ackEntry)
                   const ackBy = typeof ackEntry === 'object' ? ackEntry?.by : ''
+                  const isChangedAlert = Boolean(live?.changed && !isAcknowledged)
+                  const isOk = Boolean(
+                    (live?.changed && isAcknowledged) ||
+                      (live && live.configured && live.status !== 'not_found' && live.status !== 'error' && !live.changed)
+                  )
+                  const routeText =
+                    ev.travel_from && ev.travel_to
+                      ? `${ev.travel_from} → ${ev.travel_to}`
+                      : ev.destination || ev.travel_to || ev.travel_from || '—'
                   return (
                     <div
                       key={ev.id}
-                      className="flex flex-col gap-1.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      className={`rounded-xl border border-l-4 bg-white px-3 py-2.5 shadow-2xs transition hover:shadow-xs ${
+                        isChangedAlert
+                          ? 'border-red-200 border-l-red-500 bg-red-50/20'
+                          : isOk
+                            ? 'border-slate-200 border-l-emerald-500'
+                            : 'border-slate-200 border-l-blue-500'
+                      }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-slate-900">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-slate-900" title={ev.passenger_name || 'Passenger'}>
                             {ev.passenger_name || 'Passenger'}
                           </span>
                           {ev.flight_number && (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                            <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2474E5]">
                               {ev.flight_number}
-                            </span>
-                          )}
-                          {(ev.travel_from || ev.travel_to || ev.destination) && (
-                            <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
-                              <MapPin className="h-2.5 w-2.5" />
-                              {ev.travel_from && ev.travel_to
-                                ? `${ev.travel_from} → ${ev.travel_to}`
-                                : ev.destination || ev.travel_to || ev.travel_from}
                             </span>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {live && live.changed && isAcknowledged ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              <span>
+                                {ackBy ? `Ack (${ackBy})` : 'Acknowledged'}
+                                {live.live_departure_time
+                                  ? ` • ${live.live_departure_time}${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`
+                                  : ''}
+                              </span>
+                            </span>
+                          ) : live && live.changed ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
+                              <span>
+                                Changed
+                                {live.live_departure_time
+                                  ? ` • ${live.live_departure_time}${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`
+                                  : ''}
+                              </span>
+                            </span>
+                          ) : live && live.configured && live.status !== 'not_found' && live.status !== 'error' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              <span>
+                                On Time
+                                {live.live_departure_time
+                                  ? ` • ${live.live_departure_time}${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`
+                                  : ''}
+                              </span>
+                            </span>
+                          ) : live ? (
+                            <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                              {live.configured ? live.message : 'Auto-sync key not set'}
+                            </span>
+                          ) : null}
+
+                          {ev.flight_number && (
+                            <a
+                              href={`https://www.google.com/search?q=${encodeURIComponent(
+                                `${ev.flight_number} ${ev.travel_date || ''} flight status`
+                              )}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-[#2474E5]"
+                            >
+                              <span>Google</span>
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#2474E5]">
+                            <MapPin className="h-3 w-3" />
+                            <span>{routeText}</span>
+                          </span>
+                          <span className="text-slate-300">•</span>
+                          <span className="font-medium text-slate-700">
                             {ev.travel_date || '—'}
                             {ev.departure_time ? ` • ${ev.departure_time}` : ''}
                             {ev.arrival_time ? `–${ev.arrival_time}` : ''}
                           </span>
-                          {live && live.changed && isAcknowledged ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                              <span>{ackBy ? `Acknowledged (${ackBy})` : 'Acknowledged'}</span>
-                              {(live.live_date || live.live_departure_time) &&
-                                ` • ${live.live_date || ev.travel_date}${
-                                  live.live_departure_time ? ` ${live.live_departure_time}` : ''
-                                }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
-                            </span>
-                          ) : live && live.changed ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 font-bold text-red-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
-                              <span>
-                                Changed
-                                {(live.live_date || live.live_departure_time) &&
-                                  ` • ${live.live_date || ev.travel_date}${
-                                    live.live_departure_time ? ` ${live.live_departure_time}` : ''
-                                  }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
-                              </span>
-                            </span>
-                          ) : live && live.configured && live.status !== 'not_found' && live.status !== 'error' ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                              <span>
-                                On Time
-                                {(live.live_date || live.live_departure_time) &&
-                                  ` • ${live.exact_date_match === false ? 'Live ref' : 'Live'}: ${
-                                    live.live_date || ev.travel_date
-                                  }${
-                                    live.live_departure_time ? ` ${live.live_departure_time}` : ''
-                                  }${live.live_arrival_time ? `–${live.live_arrival_time}` : ''}`}
-                              </span>
-                            </span>
-                          ) : live ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                              <span>{live.configured ? live.message : 'Auto-sync key not set'}</span>
-                            </span>
-                          ) : null}
                         </div>
-
-                        {live && live.changed && !isAcknowledged && live.message && (
-                          <p className="text-[11px] font-semibold text-red-700">
-                            {live.message}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-slate-500">
-                        {ev.flight_number && (
-                          <a
-                            href={`https://www.google.com/search?q=${encodeURIComponent(
-                              `${ev.flight_number} ${ev.travel_date || ''} flight status`
-                            )}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <span>Google</span>
-                            <ExternalLink className="h-2.5 w-2.5" />
-                          </a>
+                        {live?.changed && live?.message && (
+                          <span className="inline-flex items-center rounded-md border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-semibold text-orange-800">
+                            {live.message
+                              .replace('Departure changed:', 'Dep:')
+                              .replace('Arrival changed:', 'Arr:')
+                              .replace('Date changed:', 'Date:')}
+                          </span>
                         )}
                       </div>
                     </div>
                   )
                 })}
-              </div>
-            )}
+                </div>
+              )
+            })()}
           </section>
 
-          <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-              <div className="flex items-center gap-2">
-                <CalendarDays className="h-4 w-4 text-[#2474E5]" />
-                <h3 className="text-sm font-bold text-slate-800">
+          <section className="flex flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <CalendarDays className="h-4 w-4 shrink-0 text-[#2474E5]" />
+                <h3 className="truncate text-sm font-bold text-slate-800">
                   Tour Calendar
                 </h3>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onViewTourCalendar?.()}
@@ -771,39 +774,42 @@ export default function DashboardSection({
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="space-y-2">
                 {analytics.upcomingTours.map((ev) => (
                   <div
                     key={`tour-${ev.id}`}
-                    className="flex flex-col gap-1.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    className="rounded-xl border border-l-4 border-slate-200 border-l-[#2474E5] bg-white px-3 py-2.5 shadow-2xs"
                   >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-900">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-slate-900" title={ev.passenger_name || 'Customer / Group'}>
                           {ev.passenger_name || 'Customer / Group'}
                         </span>
-                        {ev.destination && (
-                          <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
-                            <MapPin className="h-2.5 w-2.5" />
-                            {ev.destination}
-                          </span>
-                        )}
                         {ev.pnr && (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                          <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
                             Ref: {ev.pnr}
                           </span>
                         )}
                       </div>
-                      {ev.notes && (
-                        <p className="text-[11px] text-slate-500">{ev.notes}</p>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-slate-500">
-                      <span>
+                      <span className="shrink-0 text-[11px] font-semibold text-slate-600">
                         {ev.travel_date}
                         {ev.return_date ? ` → ${ev.return_date}` : ''}
                       </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                      {ev.destination ? (
+                        <span className="inline-flex min-w-0 items-center gap-1 font-semibold text-[#2474E5]">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{ev.destination}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">Tour Scheduled</span>
+                      )}
+                      {ev.notes && (
+                        <span className="truncate text-[10px] text-slate-500" title={ev.notes}>
+                          {ev.notes}
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -812,7 +818,7 @@ export default function DashboardSection({
           </section>
 
           {subTab === 'dashboard' && (
-            <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <section className="flex flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
               <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <FileBadge2 className="h-4 w-4 text-emerald-600" />

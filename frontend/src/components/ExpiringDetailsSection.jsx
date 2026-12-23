@@ -107,17 +107,6 @@ export default function ExpiringDetailsSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to Dashboard</span>
-        </button>
-      </div>
-
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 lg:flex-row lg:items-center">
           <div className="flex items-center gap-3">

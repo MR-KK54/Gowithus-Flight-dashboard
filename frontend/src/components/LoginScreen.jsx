@@ -11,7 +11,14 @@ import {
   Plane,
   ShieldCheck,
 } from 'lucide-react'
-import { getRememberMePreference, setRememberMePreference } from '../lib/supabase'
+import {
+  getRememberMePreference,
+  resetPasswordWithOtp,
+  sendForgotPasswordOtp,
+  sendRegistrationOtp,
+  setRememberMePreference,
+  verifyRegistrationOtp,
+} from '../lib/supabase'
 
 const REMEMBERED_EMAIL_KEY = 'gowithus_remembered_email'
 const COMPANY_PROFILE_KEY = 'gowithus_company_profile'
@@ -46,6 +53,21 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
   const [isEditingEmail, setIsEditingEmail] = useState(() => !email)
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [authMode, setAuthMode] = useState('signin') // 'signin' | 'register' | 'forgot'
+  const [regGivenName, setRegGivenName] = useState('')
+  const [regSurname, setRegSurname] = useState('')
+  const [regEmail, setRegEmail] = useState('')
+  const [regContactNo, setRegContactNo] = useState('')
+  const [regPassword, setRegPassword] = useState('')
+  const [regStep, setRegStep] = useState('form') // 'form' | 'otp'
+  const [regOtp, setRegOtp] = useState('')
+  const [forgotStep, setForgotStep] = useState('email') // 'email' | 'otp'
+  const [forgotEmail, setForgotEmail] = useState('')
+  const [forgotOtp, setForgotOtp] = useState('')
+  const [forgotNewPassword, setForgotNewPassword] = useState('')
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('')
+  const [resetMessage, setResetMessage] = useState('')
+  const [localError, setLocalError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [slideIndex, setSlideIndex] = useState(0)
 
@@ -152,8 +174,12 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
     >
       <div />
 
-      <section className="grid w-full max-w-[820px] grid-cols-1 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_18px_50px_-15px_rgba(15,23,42,0.14)] md:grid-cols-2">
-        {/* Left Column: Zoho-style Sign In Form */}
+      <section
+        className={`grid w-full grid-cols-1 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_18px_50px_-15px_rgba(15,23,42,0.14)] ${
+          authMode === 'signin' ? 'max-w-[820px] md:grid-cols-2' : 'max-w-[520px]'
+        }`}
+      >
+        {/* Left Column: Zoho-style Sign In / Register / Forgot Password Form */}
         <div className="flex flex-col justify-center p-8 sm:p-10">
           <div className="mb-5">
             <img
@@ -163,10 +189,26 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
             />
           </div>
 
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Sign in</h1>
-          <p className="mt-1 mb-6 text-sm text-slate-500">
-            to access {branding.companyName}
-          </p>
+          <div className="mb-5">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              {authMode === 'register'
+                ? 'Register'
+                : authMode === 'forgot'
+                  ? 'Reset password'
+                  : 'Sign in'}
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {authMode === 'register'
+                ? regStep === 'otp'
+                  ? `Enter the 6-digit OTP sent to ${regEmail}`
+                  : 'Verify your email with OTP to create your account'
+                : authMode === 'forgot'
+                  ? forgotStep === 'email'
+                    ? 'Enter your email address to receive a 6-digit OTP'
+                    : `Enter the 6-digit OTP sent to ${forgotEmail}`
+                  : `to access ${branding.companyName}`}
+            </p>
+          </div>
 
           {configurationError ? (
             <div
@@ -176,35 +218,453 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
               Authentication is not configured. Set the Supabase URL and publishable key before
               opening the dashboard.
             </div>
-          ) : (
-            <form className="space-y-4" onSubmit={handleSubmit}>
-              {!isEditingEmail && email.trim() ? (
-                <div className="flex items-center justify-between rounded-md border border-slate-200 bg-white px-3.5 py-2.5 text-sm">
-                  <span className="truncate font-medium text-slate-800">{email}</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingEmail(true)}
-                    className="ml-3 shrink-0 text-xs font-semibold text-[#159AFF] hover:underline"
-                  >
-                    Change
-                  </button>
-                </div>
-              ) : (
+          ) : authMode === 'forgot' ? (
+            forgotStep === 'email' ? (
+              <form
+                key="forgot-email-form"
+                autoComplete="off"
+                className="space-y-3.5"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setLocalError('')
+                  setResetMessage('')
+                  setIsSubmitting(true)
+                  try {
+                    await sendForgotPasswordOtp(forgotEmail)
+                    setForgotStep('otp')
+                    setResetMessage(`6-digit OTP sent to ${forgotEmail.trim()}. Check your Inbox.`)
+                  } catch (err) {
+                    setLocalError(err?.message || 'Failed to send OTP.')
+                  } finally {
+                    setIsSubmitting(false)
+                  }
+                }}
+              >
                 <input
                   type="email"
-                  autoComplete="username"
                   required
-                  placeholder="Email address"
-                  value={email}
-                  onChange={handleEmailChange}
-                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#159AFF] focus:bg-white"
+                  autoComplete="off"
+                  name="forgot_email_no_autofill"
+                  readOnly
+                  onFocus={(e) => {
+                    e.currentTarget.readOnly = false
+                  }}
+                  placeholder="Enter your email address"
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
                 />
+                {localError && (
+                  <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {localError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#159AFF] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D89EB] disabled:opacity-60"
+                >
+                  {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                  <span>{isSubmitting ? 'Sending OTP…' : 'Send OTP'}</span>
+                </button>
+                <div className="pt-0.5 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('signin')
+                      setLocalError('')
+                      setResetMessage('')
+                    }}
+                    className="text-xs font-medium text-[#159AFF] hover:underline"
+                  >
+                    Back to Sign in
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form
+                key="forgot-otp-form"
+                autoComplete="off"
+                className="space-y-3"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setLocalError('')
+                  setResetMessage('')
+                  if (forgotNewPassword !== forgotConfirmPassword) {
+                    setLocalError('Passwords do not match.')
+                    return
+                  }
+                  setIsSubmitting(true)
+                  try {
+                    await resetPasswordWithOtp(forgotEmail, forgotOtp, forgotNewPassword)
+                    setForgotOtp('')
+                    setForgotNewPassword('')
+                    setForgotConfirmPassword('')
+                    setForgotStep('email')
+                    setAuthMode('signin')
+                    setResetMessage('Password updated! You can now sign in with your new password.')
+                  } catch (err) {
+                    setLocalError(err?.message || 'Invalid OTP or failed to reset password.')
+                  } finally {
+                    setIsSubmitting(false)
+                  }
+                }}
+              >
+                <input
+                  type="text"
+                  required
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  placeholder="Enter 6-digit OTP"
+                  value={forgotOtp}
+                  onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ''))}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3.5 py-2.5 text-sm tracking-widest text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
+                    required
+                    minLength={6}
+                    autoComplete="off"
+                    placeholder="New password"
+                    value={forgotNewPassword}
+                    onChange={(e) => setForgotNewPassword(e.target.value)}
+                    className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                  />
+                  <input
+                    type="text"
+                    style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
+                    required
+                    minLength={6}
+                    autoComplete="off"
+                    placeholder="Confirm password"
+                    value={forgotConfirmPassword}
+                    onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                    className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                  />
+                </div>
+                {resetMessage && (
+                  <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                    {resetMessage}
+                  </p>
+                )}
+                {localError && (
+                  <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {localError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#159AFF] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D89EB] disabled:opacity-60"
+                >
+                  {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                  <span>{isSubmitting ? 'Resetting…' : 'Verify OTP & Reset Password'}</span>
+                </button>
+                <div className="flex items-center justify-between pt-0.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={async () => {
+                      setLocalError('')
+                      setResetMessage('')
+                      try {
+                        await sendForgotPasswordOtp(forgotEmail)
+                        setResetMessage(`New OTP sent to ${forgotEmail.trim()}.`)
+                      } catch (err) {
+                        setLocalError(err?.message || 'Failed to resend OTP.')
+                      }
+                    }}
+                    className="font-medium text-[#159AFF] hover:underline"
+                  >
+                    Resend OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotStep('email')
+                      setLocalError('')
+                      setResetMessage('')
+                    }}
+                    className="font-medium text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    Change Email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('signin')
+                      setLocalError('')
+                      setResetMessage('')
+                    }}
+                    className="font-medium text-[#159AFF] hover:underline"
+                  >
+                    Back to Sign in
+                  </button>
+                </div>
+              </form>
+            )
+          ) : authMode === 'register' ? (
+            regStep === 'otp' ? (
+              <form
+                key="register-otp-form"
+                autoComplete="off"
+                className="space-y-3"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setLocalError('')
+                  setResetMessage('')
+                  setIsSubmitting(true)
+                  try {
+                    const res = await verifyRegistrationOtp({
+                      givenName: regGivenName,
+                      surname: regSurname,
+                      email: regEmail,
+                      contactNo: regContactNo,
+                      otp: regOtp,
+                    })
+                    setResetMessage(
+                      res?.smtp_host
+                        ? `Account created & SMTP auto-configured (${res.smtp_host}:${res.smtp_port}). You can now sign in.`
+                        : 'Account created! You can now sign in.'
+                    )
+                    setRegGivenName('')
+                    setRegSurname('')
+                    setRegEmail('')
+                    setRegContactNo('')
+                    setRegPassword('')
+                    setRegOtp('')
+                    setRegStep('form')
+                    setAuthMode('signin')
+                  } catch (err) {
+                    setLocalError(err?.message || 'Invalid OTP or registration failed.')
+                  } finally {
+                    setIsSubmitting(false)
+                  }
+                }}
+              >
+                <input
+                  type="text"
+                  required
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  placeholder="Enter 6-digit OTP"
+                  value={regOtp}
+                  onChange={(e) => setRegOtp(e.target.value.replace(/\D/g, ''))}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3.5 py-2.5 text-sm tracking-widest text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+                {resetMessage && (
+                  <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                    {resetMessage}
+                  </p>
+                )}
+                {localError && (
+                  <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {localError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#159AFF] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D89EB] disabled:opacity-60"
+                >
+                  {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                  <span>{isSubmitting ? 'Verifying…' : 'Verify OTP & Create Account'}</span>
+                </button>
+                <div className="flex items-center justify-between pt-0.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={async () => {
+                      setLocalError('')
+                      setResetMessage('')
+                      try {
+                        await sendRegistrationOtp({
+                          givenName: regGivenName,
+                          surname: regSurname,
+                          email: regEmail,
+                          contactNo: regContactNo,
+                          password: regPassword,
+                        })
+                        setResetMessage(`New OTP sent to ${regEmail.trim()}.`)
+                      } catch (err) {
+                        setLocalError(err?.message || 'Failed to resend OTP.')
+                      }
+                    }}
+                    className="font-medium text-[#159AFF] hover:underline"
+                  >
+                    Resend OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegStep('form')
+                      setLocalError('')
+                      setResetMessage('')
+                    }}
+                    className="font-medium text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    Edit Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegStep('form')
+                      setAuthMode('signin')
+                      setLocalError('')
+                      setResetMessage('')
+                    }}
+                    className="font-medium text-[#159AFF] hover:underline"
+                  >
+                    Back to Sign in
+                  </button>
+                </div>
+              </form>
+            ) : (
+            <form
+              key="register-form"
+              autoComplete="off"
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                setLocalError('')
+                setResetMessage('')
+                setIsSubmitting(true)
+                try {
+                  await sendRegistrationOtp({
+                    givenName: regGivenName,
+                    surname: regSurname,
+                    email: regEmail,
+                    contactNo: regContactNo,
+                    password: regPassword,
+                  })
+                  setRegOtp('')
+                  setRegStep('otp')
+                  setResetMessage(`6-digit OTP sent to ${regEmail.trim()}. Check your Inbox.`)
+                } catch (err) {
+                  setLocalError(err?.message || 'Failed to send OTP.')
+                } finally {
+                  setIsSubmitting(false)
+                }
+              }}
+            >
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  autoComplete="off"
+                  name="reg_given_name"
+                  placeholder="First name"
+                  value={regGivenName}
+                  onChange={(e) => setRegGivenName(e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+                <input
+                  type="text"
+                  autoComplete="off"
+                  name="reg_surname"
+                  placeholder="Last name"
+                  value={regSurname}
+                  onChange={(e) => setRegSurname(e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="email"
+                  required
+                  autoComplete="off"
+                  name="reg_email_no_autofill"
+                  readOnly
+                  onFocus={(e) => {
+                    e.currentTarget.readOnly = false
+                  }}
+                  placeholder="Email address"
+                  value={regEmail}
+                  onChange={(e) => setRegEmail(e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+                <input
+                  type="tel"
+                  required
+                  autoComplete="off"
+                  name="reg_mobile_no_autofill"
+                  placeholder="Mobile no"
+                  value={regContactNo}
+                  onChange={(e) => setRegContactNo(e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+              </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
+                  required
+                  minLength={6}
+                  autoComplete="off"
+                  name="reg_pass_field"
+                  placeholder="Create password (min 6 chars)"
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] py-2 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              {localError && (
+                <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {localError}
+                </p>
               )}
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="flex w-full items-center justify-center gap-2 rounded-md bg-[#159AFF] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D89EB] disabled:opacity-60"
+              >
+                {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                <span>{isSubmitting ? 'Sending OTP…' : 'Register'}</span>
+              </button>
+              <div className="pt-0.5 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegStep('form')
+                    setAuthMode('signin')
+                    setLocalError('')
+                    setResetMessage('')
+                  }}
+                  className="text-xs font-medium text-[#159AFF] hover:underline"
+                >
+                  Back to Sign in
+                </button>
+              </div>
+            </form>
+            )
+          ) : (
+            <form key="signin-form" className="space-y-4" onSubmit={handleSubmit}>
+              <input
+                type="email"
+                autoComplete="username"
+                name="email"
+                required
+                placeholder="Email address"
+                value={email}
+                onChange={handleEmailChange}
+                className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#159AFF] focus:bg-white"
+              />
 
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
+                  name="password"
                   required
                   placeholder="Enter password"
                   value={password}
@@ -231,11 +691,33 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                   />
                   <span>Remember me</span>
                 </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('forgot')
+                    setForgotStep('email')
+                    setForgotEmail('')
+                    setForgotOtp('')
+                    setForgotNewPassword('')
+                    setForgotConfirmPassword('')
+                    setLocalError('')
+                    setResetMessage('')
+                  }}
+                  className="text-xs font-medium text-[#159AFF] hover:underline"
+                >
+                  Forgot password?
+                </button>
               </div>
 
-              {error && (
+              {resetMessage && (
+                <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                  {resetMessage}
+                </p>
+              )}
+
+              {(localError || error) && (
                 <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {error}
+                  {localError || error}
                 </p>
               )}
 
@@ -247,12 +729,34 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                 {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
                 <span>{isSubmitting ? 'Signing in…' : 'Sign in'}</span>
               </button>
+
+              <div className="pt-0.5 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('register')
+                    setRegStep('form')
+                    setRegOtp('')
+                    setRegGivenName('')
+                    setRegSurname('')
+                    setRegEmail('')
+                    setRegContactNo('')
+                    setRegPassword('')
+                    setLocalError('')
+                    setResetMessage('')
+                  }}
+                  className="text-xs font-medium text-[#159AFF] hover:underline"
+                >
+                  New user? Register
+                </button>
+              </div>
             </form>
           )}
         </div>
 
-        {/* Right Column: Clean Travel Desk Auto-Sliding Showcase Panel */}
-        <div className="hidden flex-col items-center justify-center border-l border-slate-100 bg-white p-10 text-center md:flex">
+        {/* Right Column: Clean Travel Desk Auto-Sliding Showcase Panel (Login only) */}
+        {authMode === 'signin' && (
+          <div className="hidden flex-col items-center justify-center border-l border-slate-100 bg-white p-10 text-center md:flex">
           <div className="relative mb-6 flex h-44 w-56 items-center justify-center">
             {/* Soft Laptop / Travel Card Illustration */}
             <div className="relative flex h-32 w-48 flex-col items-center justify-center rounded-xl border-2 border-slate-600 bg-slate-50 shadow-sm transition-all duration-300">
@@ -301,6 +805,7 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
             ))}
           </div>
         </div>
+        )}
       </section>
 
       <footer className="text-center text-[11px] text-slate-400">

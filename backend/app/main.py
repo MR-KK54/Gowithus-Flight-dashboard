@@ -77,18 +77,24 @@ async def require_authenticated_user(
     if not supabase_url or not supabase_key:
         raise HTTPException(status_code=503, detail="Authentication service is not configured.")
 
-    try:
-        async with httpx.AsyncClient(timeout=10.0, verify=ssl.create_default_context()) as client:
-            response = await client.get(
-                f"{supabase_url}/auth/v1/user",
-                headers={
-                    "apikey": supabase_key,
-                    "Authorization": f"Bearer {access_token}",
-                },
-            )
-    except httpx.HTTPError as exc:
-        logger.warning("Supabase authentication request failed (%s)", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="Authentication service is unavailable.") from exc
+    last_exc: Optional[Exception] = None
+    response = None
+    for _attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=12.0, verify=ssl.create_default_context()) as client:
+                response = await client.get(
+                    f"{supabase_url}/auth/v1/user",
+                    headers={
+                        "apikey": supabase_key,
+                        "Authorization": f"Bearer {access_token}",
+                    },
+                )
+            break
+        except httpx.HTTPError as exc:
+            last_exc = exc
+    if response is None:
+        logger.warning("Supabase authentication request failed (%s)", type(last_exc).__name__)
+        raise HTTPException(status_code=503, detail="Authentication service is unavailable.") from last_exc
 
     if response.status_code != 200:
         raise HTTPException(status_code=401, detail="Invalid or expired session.")
@@ -129,6 +135,63 @@ class PassengerRecord(BaseModel):
 
 class ExportDocxRequest(BaseModel):
     records: List[PassengerRecord]
+
+
+class AdminCreateUserRequest(BaseModel):
+    email: str
+    password: str
+    given_name: str = ""
+    surname: str = ""
+    full_name: str = ""
+    contact_no: str = ""
+    role: str = "staff"
+    modules: List[str] = []
+
+
+class AdminDeleteUserRequest(BaseModel):
+    email: str
+
+
+class AdminUpdateUserRequest(BaseModel):
+    old_email: str
+    email: str
+    given_name: str = ""
+    surname: str = ""
+    full_name: str = ""
+    contact_no: str = ""
+    role: str = "staff"
+    modules: List[str] = []
+    approved: bool = True
+    smtp_password: str = ""
+
+
+class VerifyOtpPasswordRequest(BaseModel):
+    otp: str
+    new_password: str
+
+
+class ForgotPasswordOtpRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordOtpRequest(BaseModel):
+    email: str
+    otp: str
+    new_password: str
+
+
+class RegisterPendingRequest(BaseModel):
+    email: str
+    password: str
+    given_name: str = ""
+    surname: str = ""
+    full_name: str = ""
+    contact_no: str = ""
+
+
+class RegisterVerifyOtpRequest(BaseModel):
+    email: str
+    otp: str
 
 
 class VisaStatusNotifyRequest(BaseModel):
@@ -324,6 +387,705 @@ async def scan_passport(
     }
 
 
+@app.get("/api/admin/list-users")
+async def admin_list_users(
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    caller_email = str(caller.get("email") or "").strip().lower()
+    caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
+    is_admin = caller_email in {"info@gowithus.in"} or caller_role == "super_admin"
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        return {"users": [], "synced": False}
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.get(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            params={"per_page": 1000},
+        )
+        if resp.status_code != 200:
+            return {"users": [], "synced": False}
+        raw_users = (resp.json() or {}).get("users") or []
+
+    out: List[Dict[str, Any]] = []
+    for u in raw_users:
+        em = str(u.get("email") or "").strip().lower()
+        if not em:
+            continue
+        if not is_admin and em != caller_email:
+            continue
+        meta = u.get("user_metadata") or {}
+        role = "super_admin" if (em in {"info@gowithus.in"} or meta.get("role") == "super_admin") else "staff"
+        out.append({
+            "email": em,
+            "given_name": str(meta.get("given_name") or "").strip(),
+            "surname": str(meta.get("surname") or "").strip(),
+            "full_name": str(meta.get("full_name") or meta.get("name") or em).strip(),
+            "contact_no": str(meta.get("contact_no") or "").strip(),
+            "role": role,
+            "modules": meta.get("modules") if isinstance(meta.get("modules"), list) else None,
+            "approved": meta.get("approved") is not False,
+            "updated_at": u.get("updated_at") or u.get("created_at") or "",
+        })
+    return {"users": out, "synced": True}
+
+
+@app.post("/api/admin/create-user")
+async def admin_create_user(
+    payload: AdminCreateUserRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    caller_email = str(caller.get("email") or "").strip().lower()
+    caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
+    if caller_email not in {"info@gowithus.in"} and caller_role != "super_admin":
+        raise HTTPException(status_code=403, detail="Only Super Admin can create confirmed team users.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(
+            status_code=501,
+            detail="SUPABASE_SERVICE_ROLE_KEY not configured in backend/.env.",
+        )
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    clean_email = payload.email.strip().lower()
+    auto_smtp = _detect_smtp_for_email(clean_email)
+    user_meta = {
+        "user_name": clean_email,
+        "given_name": payload.given_name.strip(),
+        "surname": payload.surname.strip(),
+        "full_name": payload.full_name.strip() or clean_email,
+        "contact_no": payload.contact_no.strip(),
+        "role": "super_admin" if payload.role == "super_admin" else "staff",
+        "modules": payload.modules,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": clean_email,
+            "password": payload.password,
+        },
+    }
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.post(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            json={
+                "email": payload.email.strip().lower(),
+                "password": payload.password,
+                "email_confirm": True,
+                "user_metadata": user_meta,
+            },
+        )
+        if resp.status_code in (200, 201):
+            return {"user": resp.json(), "auto_confirmed": True}
+        err_body = resp.json() if resp.content else {}
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail=err_body.get("msg") or err_body.get("message") or "Failed to create confirmed user.",
+        )
+
+
+_PENDING_REG_OTPS: Dict[str, Dict[str, Any]] = {}
+
+
+@app.post("/api/auth/register-send-otp")
+async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
+    import secrets
+    import time
+
+    clean_email = str(payload.email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(payload.password or "") < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        list_resp = await client.get(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            params={"per_page": 1000},
+        )
+        if list_resp.status_code == 200:
+            users_list = (list_resp.json() or {}).get("users") or []
+            if any(str(u.get("email") or "").strip().lower() == clean_email for u in users_list):
+                raise HTTPException(status_code=400, detail="This email is already registered.")
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    full_name = (
+        payload.full_name.strip()
+        or f"{payload.given_name.strip()} {payload.surname.strip()}".strip()
+        or clean_email
+    )
+    auto_smtp = _detect_smtp_for_email(clean_email)
+    _PENDING_REG_OTPS[clean_email] = {
+        "otp": otp,
+        "expires_at": time.time() + 600,
+        "email": clean_email,
+        "password": payload.password,
+        "given_name": payload.given_name.strip(),
+        "surname": payload.surname.strip(),
+        "full_name": full_name,
+        "contact_no": payload.contact_no.strip(),
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": clean_email,
+            "password": payload.password,
+        },
+        "smtp_verified": False,
+    }
+    subject = "Your Registration Code - Go With Us Holidays"
+    body, html_body = _build_otp_email(otp, "account registration")
+    res = _send_smtp_email(
+        subject,
+        body,
+        [clean_email],
+        cc=[],
+        html_body=html_body,
+        include_default_cc=False,
+        from_email=clean_email,
+        from_name=full_name,
+        smtp_override=_PENDING_REG_OTPS[clean_email]["smtp"],
+    )
+    if not res.get("sent"):
+        raise HTTPException(status_code=500, detail=res.get("detail") or "Failed to send OTP email.")
+    is_verified = res.get("via") == clean_email
+    _PENDING_REG_OTPS[clean_email]["smtp_verified"] = is_verified
+    return {
+        "sent": True,
+        "email": clean_email,
+        "smtp_host": auto_smtp["host"],
+        "smtp_port": auto_smtp["port"],
+        "smtp_verified": is_verified,
+    }
+
+
+@app.post("/api/auth/register-verify-otp")
+async def register_verify_otp(payload: RegisterVerifyOtpRequest) -> Dict[str, Any]:
+    import time
+
+    clean_email = str(payload.email or "").strip().lower()
+    record = _PENDING_REG_OTPS.get(clean_email)
+    if not record or time.time() > float(record.get("expires_at") or 0):
+        raise HTTPException(status_code=400, detail="OTP expired or not requested. Please request a new OTP.")
+    if payload.otp.strip() != record.get("otp"):
+        raise HTTPException(status_code=400, detail="Invalid OTP code.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    auto_smtp = _detect_smtp_for_email(clean_email)
+    user_meta = {
+        "user_name": clean_email,
+        "given_name": record["given_name"],
+        "surname": record["surname"],
+        "full_name": record["full_name"],
+        "contact_no": record["contact_no"],
+        "role": "staff",
+        "approved": True,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": clean_email,
+            "password": record["password"],
+        },
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.post(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            json={
+                "email": clean_email,
+                "password": record["password"],
+                "email_confirm": True,
+                "user_metadata": user_meta,
+            },
+        )
+        if resp.status_code in (200, 201):
+            smtp_verified = bool(record.get("smtp_verified"))
+            _PENDING_REG_OTPS.pop(clean_email, None)
+            return {
+                "created": True,
+                "email": clean_email,
+                "smtp_host": auto_smtp["host"],
+                "smtp_port": auto_smtp["port"],
+                "smtp_verified": smtp_verified,
+            }
+        err_body = resp.json() if resp.content else {}
+        err_msg = err_body.get("msg") or err_body.get("message") or "Registration failed."
+        raise HTTPException(status_code=resp.status_code, detail=err_msg)
+
+
+@app.post("/api/auth/register-pending")
+async def register_pending_user_endpoint(payload: RegisterPendingRequest) -> Dict[str, Any]:
+    clean_email = str(payload.email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(payload.password or "") < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    full_name = (
+        payload.full_name.strip()
+        or f"{payload.given_name.strip()} {payload.surname.strip()}".strip()
+        or clean_email
+    )
+    auto_smtp = _detect_smtp_for_email(clean_email)
+    user_meta = {
+        "user_name": clean_email,
+        "given_name": payload.given_name.strip(),
+        "surname": payload.surname.strip(),
+        "full_name": full_name,
+        "contact_no": payload.contact_no.strip(),
+        "role": "staff",
+        "approved": False,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": clean_email,
+            "password": payload.password,
+        },
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.post(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            json={
+                "email": clean_email,
+                "password": payload.password,
+                "email_confirm": True,
+                "user_metadata": user_meta,
+            },
+        )
+        if resp.status_code in (200, 201):
+            return {"registered": True, "email": clean_email}
+        err_body = resp.json() if resp.content else {}
+        err_msg = err_body.get("msg") or err_body.get("message") or "Registration failed."
+        if "already" in str(err_msg).lower():
+            raise HTTPException(status_code=400, detail="This email is already registered.")
+        raise HTTPException(status_code=resp.status_code, detail=err_msg)
+
+
+@app.post("/api/admin/delete-user")
+async def admin_delete_user(
+    payload: AdminDeleteUserRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    caller_email = str(caller.get("email") or "").strip().lower()
+    caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
+    if caller_email not in {"info@gowithus.in"} and caller_role != "super_admin":
+        raise HTTPException(status_code=403, detail="Only Super Admin can delete team users.")
+
+    target_email = payload.email.strip().lower()
+    if not target_email or target_email in {"info@gowithus.in"} or target_email == caller_email:
+        raise HTTPException(status_code=400, detail="Cannot delete root admin or active signed-in account.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        return {"deleted_auth": False, "detail": "SUPABASE_SERVICE_ROLE_KEY not configured."}
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        list_resp = await client.get(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            params={"per_page": 1000},
+        )
+        if list_resp.status_code == 200:
+            users_list = (list_resp.json() or {}).get("users") or []
+            matched = next(
+                (u for u in users_list if str(u.get("email") or "").strip().lower() == target_email),
+                None,
+            )
+            if matched and matched.get("id"):
+                del_resp = await client.delete(
+                    f"{supabase_url}/auth/v1/admin/users/{matched['id']}",
+                    headers=headers,
+                )
+                return {"deleted_auth": del_resp.status_code in (200, 204)}
+    return {"deleted_auth": False}
+
+
+@app.post("/api/admin/update-user")
+async def admin_update_user(
+    payload: AdminUpdateUserRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    caller_email = str(caller.get("email") or "").strip().lower()
+    caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
+    is_admin = caller_email in {"info@gowithus.in"} or caller_role == "super_admin"
+    old_em = payload.old_email.strip().lower()
+    new_em = payload.email.strip().lower()
+    # Allow Super Admin to update any user, or a user to update their own Name/Mobile/Email
+    if not is_admin and caller_email != old_em:
+        raise HTTPException(status_code=403, detail="Only Super Admin can update other user accounts.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        return {"updated_auth": False, "detail": "SUPABASE_SERVICE_ROLE_KEY not configured."}
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        list_resp = await client.get(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            params={"per_page": 1000},
+        )
+        if list_resp.status_code == 200:
+            users_list = (list_resp.json() or {}).get("users") or []
+            matched = next(
+                (u for u in users_list if str(u.get("email") or "").strip().lower() == old_em),
+                None,
+            )
+            if matched and matched.get("id"):
+                existing_meta = matched.get("user_metadata") or {}
+                existing_smtp = existing_meta.get("smtp") if isinstance(existing_meta.get("smtp"), dict) else {}
+                auto_smtp = _detect_smtp_for_email(new_em)
+                next_smtp = {
+                    "host": auto_smtp["host"],
+                    "port": auto_smtp["port"],
+                    "user": new_em,
+                    "password": payload.smtp_password.strip() or str(existing_smtp.get("password") or ""),
+                }
+                next_meta = {
+                    **existing_meta,
+                    "user_name": new_em,
+                    "given_name": payload.given_name.strip(),
+                    "surname": payload.surname.strip(),
+                    "full_name": payload.full_name.strip() or new_em,
+                    "contact_no": payload.contact_no.strip(),
+                    "smtp": next_smtp,
+                }
+                if is_admin:
+                    next_meta["role"] = "super_admin" if payload.role == "super_admin" else "staff"
+                    next_meta["modules"] = payload.modules
+                    next_meta["approved"] = bool(payload.approved)
+                body_data: Dict[str, Any] = {
+                    "email_confirm": True,
+                    "user_metadata": next_meta,
+                }
+                if new_em and new_em != old_em:
+                    body_data["email"] = new_em
+                upd_resp = await client.put(
+                    f"{supabase_url}/auth/v1/admin/users/{matched['id']}",
+                    headers=headers,
+                    json=body_data,
+                )
+                return {"updated_auth": upd_resp.status_code == 200}
+    return {"updated_auth": False}
+
+
+_PASSWORD_OTPS: Dict[str, Dict[str, Any]] = {}
+
+
+def _build_otp_email(otp: str, purpose: str = "password reset") -> Tuple[str, str]:
+    text_body = (
+        f"Hello,\n\n"
+        f"Your 6-digit verification code for {purpose} on Go With Us Holidays is: {otp}\n\n"
+        "This code is valid for 10 minutes. Please enter it on the website to continue.\n"
+        "If you did not request this, you can safely ignore this message.\n\n"
+        "Regards,\n"
+        "Go With Us Holidays"
+    )
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px;background-color:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <tr>
+      <td style="padding:20px 24px;border-bottom:1px solid #f1f5f9;">
+        <strong style="font-size:16px;color:#0f172a;">Go With Us Holidays</strong>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;">
+        <p style="margin:0 0 12px;font-size:14px;line-height:1.5;color:#334155;">Hello,</p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.5;color:#334155;">
+          Use the verification code below to complete your {html.escape(purpose)}:
+        </p>
+        <div style="margin:0 0 18px;padding:14px 18px;background-color:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;text-align:center;">
+          <span style="font-size:26px;font-weight:700;letter-spacing:6px;color:#1d4ed8;">{html.escape(otp)}</span>
+        </div>
+        <p style="margin:0 0 8px;font-size:12px;line-height:1.5;color:#64748b;">
+          This code expires in 10 minutes. If you did not request this, please ignore this email.
+        </p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+    return text_body, html_body
+
+
+@app.post("/api/auth/send-password-otp")
+def send_password_otp(caller: Dict[str, Any] = Depends(require_authenticated_user)) -> Dict[str, Any]:
+    import secrets
+    import time
+
+    email = str(caller.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="User email not found.")
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    _PASSWORD_OTPS[email] = {
+        "otp": otp,
+        "expires_at": time.time() + 600,
+    }
+    subject = "Your Verification Code - Go With Us Holidays"
+    body, html_body = _build_otp_email(otp, "password change")
+    res = _send_smtp_email(
+        subject,
+        body,
+        [email],
+        cc=[],
+        html_body=html_body,
+        include_default_cc=False,
+    )
+    if not res.get("sent"):
+        raise HTTPException(status_code=500, detail=res.get("detail") or "Failed to send OTP email.")
+    return {"sent": True, "email": email}
+
+
+@app.post("/api/auth/forgot-password-otp")
+async def forgot_password_otp(payload: ForgotPasswordOtpRequest) -> Dict[str, Any]:
+    import secrets
+    import time
+
+    email = str(payload.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    matched = None
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        list_resp = await client.get(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            params={"per_page": 1000},
+        )
+        if list_resp.status_code == 200:
+            users_list = (list_resp.json() or {}).get("users") or []
+            matched = next(
+                (u for u in users_list if str(u.get("email") or "").strip().lower() == email),
+                None,
+            )
+    if not matched or not matched.get("id"):
+        raise HTTPException(status_code=404, detail="No account found with this email address.")
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    _PASSWORD_OTPS[email] = {
+        "otp": otp,
+        "user_id": matched["id"],
+        "user_metadata": matched.get("user_metadata") or {},
+        "expires_at": time.time() + 600,
+    }
+    subject = "Your Password Reset Code - Go With Us Holidays"
+    body, html_body = _build_otp_email(otp, "password reset")
+    res = _send_smtp_email(
+        subject,
+        body,
+        [email],
+        cc=[],
+        html_body=html_body,
+        include_default_cc=False,
+    )
+    if not res.get("sent"):
+        raise HTTPException(status_code=500, detail=res.get("detail") or "Failed to send OTP email.")
+    return {"sent": True, "email": email}
+
+
+@app.post("/api/auth/reset-password-otp")
+async def reset_password_otp(payload: ResetPasswordOtpRequest) -> Dict[str, Any]:
+    import time
+
+    email = str(payload.email or "").strip().lower()
+    record = _PASSWORD_OTPS.get(email)
+    if not record or time.time() > float(record.get("expires_at") or 0):
+        raise HTTPException(status_code=400, detail="OTP expired or not requested. Please request a new OTP.")
+    if payload.otp.strip() != record.get("otp"):
+        raise HTTPException(status_code=400, detail="Invalid OTP code.")
+    if len(payload.new_password or "") < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+
+    user_id = str(record.get("user_id") or "").strip()
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key or not user_id:
+        raise HTTPException(status_code=501, detail="Unable to reset password.")
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    auto_smtp = _detect_smtp_for_email(email)
+    existing_meta = record.get("user_metadata") or {}
+    next_meta = {
+        **existing_meta,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": email,
+            "password": payload.new_password,
+        },
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.put(
+            f"{supabase_url}/auth/v1/admin/users/{user_id}",
+            headers=headers,
+            json={"password": payload.new_password, "user_metadata": next_meta},
+        )
+        if resp.status_code not in (200, 204):
+            raise HTTPException(status_code=502, detail="Failed to update password.")
+    _PASSWORD_OTPS.pop(email, None)
+    return {"updated": True}
+
+
+@app.post("/api/auth/verify-password-otp")
+async def verify_password_otp(
+    payload: VerifyOtpPasswordRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    import time
+
+    email = str(caller.get("email") or "").strip().lower()
+    caller_id = str(caller.get("id") or "").strip()
+    record = _PASSWORD_OTPS.get(email)
+    if not record or time.time() > float(record.get("expires_at") or 0):
+        raise HTTPException(status_code=400, detail="OTP expired or not requested. Please request a new OTP.")
+    if payload.otp.strip() != record.get("otp"):
+        raise HTTPException(status_code=400, detail="Invalid OTP code.")
+    if len(payload.new_password or "") < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    auto_smtp = _detect_smtp_for_email(email)
+    existing_meta = caller.get("user_metadata") or {}
+    next_meta = {
+        **existing_meta,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": email,
+            "password": payload.new_password,
+        },
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.put(
+            f"{supabase_url}/auth/v1/admin/users/{caller_id}",
+            headers=headers,
+            json={"password": payload.new_password, "user_metadata": next_meta},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=resp.status_code, detail="Failed to update password.")
+    _PASSWORD_OTPS.pop(email, None)
+    return {"updated": True}
+
+
+class SyncSmtpRequest(BaseModel):
+    password: str = ""
+
+
+@app.post("/api/auth/sync-smtp")
+async def sync_user_smtp(
+    payload: SyncSmtpRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    email = str(caller.get("email") or "").strip().lower()
+    caller_id = str(caller.get("id") or "").strip()
+    if not email or not caller_id or not (payload.password or ""):
+        return {"synced": False}
+    existing_meta = caller.get("user_metadata") or {}
+    existing_smtp = existing_meta.get("smtp") if isinstance(existing_meta.get("smtp"), dict) else {}
+    if existing_smtp.get("password"):
+        return {"synced": True, "already_configured": True}
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        return {"synced": False}
+    auto_smtp = _detect_smtp_for_email(email)
+    next_meta = {
+        **existing_meta,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": email,
+            "password": payload.password,
+        },
+    }
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        resp = await client.put(
+            f"{supabase_url}/auth/v1/admin/users/{caller_id}",
+            headers=headers,
+            json={"user_metadata": next_meta},
+        )
+        return {"synced": resp.status_code == 200, "host": auto_smtp["host"]}
+
+
 @app.post("/api/export/docx", dependencies=[Depends(require_authenticated_user)])
 def export_docx(payload: ExportDocxRequest) -> Response:
     if not payload.records:
@@ -358,6 +1120,93 @@ def export_excel(payload: ExportDocxRequest) -> Response:
     )
 
 
+class ExportSheetColumn(BaseModel):
+    key: str
+    label: str
+
+
+class ExportSheetSpec(BaseModel):
+    name: str
+    columns: List[ExportSheetColumn]
+    rows: List[Dict[str, Any]] = []
+
+
+class ExportSheetsRequest(BaseModel):
+    filename: str = "Gowithus_Export.xlsx"
+    sheets: List[ExportSheetSpec]
+
+
+@app.post("/api/export/sheets-xlsx")
+def export_sheets_xlsx(
+    payload: ExportSheetsRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Response:
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    if not payload.sheets:
+        raise HTTPException(status_code=400, detail="At least one sheet is required.")
+
+    wb = Workbook()
+    default_ws = wb.active
+    wb.remove(default_ws)
+
+    header_fill = PatternFill(start_color="1D6CE0", end_color="1D6CE0", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF", size=11)
+
+    for idx, sheet in enumerate(payload.sheets):
+        safe_title = re.sub(r'[\\/*?:\[\]]', '', (sheet.name or f"Sheet{idx+1}").strip())[:31] or f"Sheet{idx+1}"
+        ws = wb.create_sheet(title=safe_title)
+        headers = [col.label for col in sheet.columns]
+        ws.append(headers)
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="left", vertical="center")
+        for r in sheet.rows:
+            ws.append([str(r.get(col.key) or "") for col in sheet.columns])
+        for col_idx, col in enumerate(sheet.columns, start=1):
+            max_len = max(
+                [len(col.label)] + [len(str(r.get(col.key) or "")) for r in sheet.rows[:200]]
+            )
+            ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = min(max(max_len + 4, 14), 45)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    safe_filename = re.sub(r'[^A-Za-z0-9._-]', '_', payload.filename or "Gowithus_Export.xlsx")
+    if not safe_filename.lower().endswith(".xlsx"):
+        safe_filename += ".xlsx"
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+    )
+
+
+@app.post("/api/pdf-preview", dependencies=[Depends(require_authenticated_user)])
+async def preview_pdf_pages(file: UploadFile = File(...)) -> Dict[str, Any]:
+    filename = file.filename or "document.pdf"
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    pages = await run_in_threadpool(load_pages_from_bytes, file_bytes, filename)
+    del file_bytes
+    if not pages:
+        raise HTTPException(status_code=400, detail="No readable pages found.")
+    out = []
+    for idx, img in enumerate(pages):
+        if img is not None:
+            out.append({
+                "page_index": idx,
+                "preview_url": await run_in_threadpool(image_to_base64_jpeg, img),
+            })
+            pages[idx] = None
+    return {"pages": out}
+
+
 @app.post("/api/scan-ticket", dependencies=[Depends(require_authenticated_user)])
 async def scan_ticket(
     file: UploadFile = File(...),
@@ -379,38 +1228,167 @@ async def scan_ticket(
 STAGE_PRESET_COMMENTS: Dict[str, str] = {}
 
 
+_MX_SMTP_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _detect_smtp_for_email(email: str) -> Dict[str, Any]:
+    addr = (email or "").strip().lower()
+    domain = addr.split("@")[-1] if "@" in addr else ""
+    if domain in {"gmail.com", "googlemail.com"}:
+        return {"host": "smtp.gmail.com", "port": 587}
+    if domain in {"outlook.com", "hotmail.com", "live.com", "msn.com", "office365.com"}:
+        return {"host": "smtp.office365.com", "port": 587}
+    if domain in {"yahoo.com", "yahoo.in", "ymail.com"}:
+        return {"host": "smtp.mail.yahoo.com", "port": 587}
+    if domain == "zoho.in":
+        return {"host": "smtp.zoho.in", "port": 587}
+    if domain == "zoho.com":
+        return {"host": "smtp.zoho.com", "port": 587}
+    if domain in _MX_SMTP_CACHE:
+        return _MX_SMTP_CACHE[domain]
+    if domain:
+        try:
+            import subprocess
+            proc = subprocess.run(
+                ["nslookup", "-type=mx", domain],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            out = (proc.stdout or "").lower()
+            if "zoho.in" in out:
+                res = {"host": "smtp.zoho.in", "port": 587}
+            elif "zoho." in out:
+                res = {"host": "smtp.zoho.com", "port": 587}
+            elif "google.com" in out or "googlemail.com" in out:
+                res = {"host": "smtp.gmail.com", "port": 587}
+            elif "outlook.com" in out:
+                res = {"host": "smtp.office365.com", "port": 587}
+            else:
+                res = {"host": "smtp.office365.com", "port": 587}
+            _MX_SMTP_CACHE[domain] = res
+            return res
+        except Exception:
+            pass
+    return {"host": "smtp.office365.com", "port": 587}
+
+
+@app.get("/api/auth/detect-smtp")
+def detect_smtp_endpoint(email: str = "") -> Dict[str, Any]:
+    clean = (email or "").strip().lower()
+    if not clean or "@" not in clean:
+        return {"host": "", "port": 587}
+    return _detect_smtp_for_email(clean)
+
+
+@app.post("/api/auth/test-smtp")
+def test_user_smtp(caller: Dict[str, Any] = Depends(require_authenticated_user)) -> Dict[str, Any]:
+    email = str(caller.get("email") or "").strip().lower()
+    meta = caller.get("user_metadata") or {}
+    smtp_cfg = meta.get("smtp") if isinstance(meta.get("smtp"), dict) else {}
+    detected = _detect_smtp_for_email(email)
+    host = detected["host"]
+    port = detected["port"]
+    password = str(smtp_cfg.get("password") or "").strip()
+    if not email or not password:
+        raise HTTPException(
+            status_code=400,
+            detail="Mail password not saved yet. Enter your Mail App Password in Account Settings and save.",
+        )
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=12) as server:
+                server.login(email, password)
+        else:
+            with smtplib.SMTP(host, port, timeout=12) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(email, password)
+        return {"ok": True, "email": email, "host": host, "port": port}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"SMTP login failed on {host}:{port} for {email}: {exc}",
+        ) from exc
+
+
+def _send_via_smtp_server(
+    msg: EmailMessage,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+) -> None:
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+            server.login(user, password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(user, password)
+            server.send_message(msg)
+
+
 def _send_smtp_email(
     subject: str,
     body: str,
     recipients: List[str],
     cc: Optional[List[str]] = None,
     html_body: str = "",
+    reply_to: str = "",
+    include_default_cc: bool = True,
+    from_email: str = "",
+    from_name: str = "",
+    smtp_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    from email.utils import formataddr, formatdate, make_msgid
+
     smtp_host = os.getenv("SMTP_HOST", "").strip()
     smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
-    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip() or smtp_user
-    default_cc = os.getenv("SMTP_CC", "info@gowithus.in").strip()
+    clean_from_email = (from_email or "").strip()
+    if clean_from_email and "@" in clean_from_email:
+        smtp_from = formataddr((from_name.strip() or "Go With Us Holidays", clean_from_email))
+    else:
+        smtp_from = os.getenv("SMTP_FROM", smtp_user).strip() or smtp_user
+        if smtp_from == smtp_user and smtp_user and "<" not in smtp_from:
+            smtp_from = formataddr(("Go With Us Holidays", smtp_user))
+    default_cc = os.getenv("SMTP_CC", "info@gowithus.in").strip() if include_default_cc else ""
 
     cc_list: List[str] = []
     for addr in (cc or []):
         a = (addr or "").strip()
         if a and a not in recipients and a not in cc_list:
             cc_list.append(a)
-    if default_cc:
-        for addr in default_cc.split(","):
-            a = addr.strip()
-            if a and a not in recipients and a not in cc_list:
-                cc_list.append(a)
+    if include_default_cc:
+        if "info@gowithus.in" not in recipients and "info@gowithus.in" not in cc_list:
+            cc_list.append("info@gowithus.in")
+        if default_cc:
+            for addr in default_cc.split(","):
+                a = addr.strip()
+                if a and a not in recipients and a not in cc_list:
+                    cc_list.append(a)
 
-    if (
-        not smtp_host
-        or not smtp_user
-        or not smtp_password
-        or smtp_user.startswith("your-")
-        or smtp_password.startswith("your-")
-    ):
+    has_env_smtp = bool(
+        smtp_host
+        and smtp_user
+        and smtp_password
+        and not smtp_user.startswith("your-")
+        and not smtp_password.startswith("your-")
+    )
+    ov_user = str((smtp_override or {}).get("user") or "").strip()
+    ov_pass = str((smtp_override or {}).get("password") or "").strip()
+    detected_ov = _detect_smtp_for_email(ov_user) if ov_user else {"host": "", "port": 587}
+    ov_host = detected_ov["host"] or str((smtp_override or {}).get("host") or "").strip()
+    ov_port = int(detected_ov["port"] or (smtp_override or {}).get("port") or 587)
+    has_override_smtp = bool(ov_host and ov_user and ov_pass)
+
+    if not has_env_smtp and not has_override_smtp:
         return {
             "sent": False,
             "configured": False,
@@ -423,8 +1401,16 @@ def _send_smtp_email(
     msg["Subject"] = subject
     msg["From"] = smtp_from
     msg["To"] = ", ".join(recipients)
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=smtp_user.split("@")[-1] if "@" in smtp_user else "gowithus.in")
     if cc_list:
         msg["Cc"] = ", ".join(cc_list)
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    elif clean_from_email and "@" in clean_from_email:
+        msg["Reply-To"] = clean_from_email
+    elif smtp_user:
+        msg["Reply-To"] = smtp_user
     msg.set_content(body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
@@ -443,18 +1429,24 @@ def _send_smtp_email(
             except Exception:
                 pass
 
+    if has_override_smtp:
+        try:
+            _send_via_smtp_server(msg, ov_host, ov_port, ov_user, ov_pass)
+            logger.info("User SMTP email sent via %s (%s) to=%s cc=%s", ov_host, ov_user, recipients, cc_list)
+            return {
+                "sent": True,
+                "configured": True,
+                "recipient": ", ".join(recipients),
+                "cc": ", ".join(cc_list),
+                "via": ov_user,
+            }
+        except Exception as ov_exc:
+            logger.info("User SMTP %s failed (%s); falling back to system SMTP", ov_user, type(ov_exc).__name__)
+            if not has_env_smtp:
+                raise HTTPException(status_code=500, detail=f"Email send failed: {ov_exc}") from ov_exc
+
     try:
-        if smtp_port == 465:
-            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15) as server:
-                server.login(smtp_user, smtp_password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-                server.ehlo()
-                server.starttls()
-                server.ehlo()
-                server.login(smtp_user, smtp_password)
-                server.send_message(msg)
+        _send_via_smtp_server(msg, smtp_host, smtp_port, smtp_user, smtp_password)
         logger.info("SMTP email sent to=%s cc=%s", recipients, cc_list)
         return {
             "sent": True,
@@ -642,16 +1634,24 @@ def _build_visa_email_html(
 </html>"""
 
 
-@app.post("/api/visa/notify-status", dependencies=[Depends(require_authenticated_user)])
-def notify_visa_status(payload: VisaStatusNotifyRequest) -> Dict[str, Any]:
+@app.post("/api/visa/notify-status")
+def notify_visa_status(
+    payload: VisaStatusNotifyRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
     recipients: List[str] = []
     cust_email = (payload.customer_email or "").strip()
     if cust_email:
         recipients.append(cust_email)
     for m in payload.group_members or []:
         em = (m.get("email") or "").strip() if isinstance(m, dict) else ""
-        if em and em not in recipients:
+        if em and em.lower() not in [r.lower() for r in recipients]:
             recipients.append(em)
+    caller_email = str(caller.get("email") or "").strip().lower()
+    if len(recipients) > 1 and caller_email:
+        filtered = [r for r in recipients if r.strip().lower() != caller_email]
+        if filtered:
+            recipients = filtered
     if not recipients:
         return {
             "sent": False,
@@ -712,7 +1712,20 @@ def notify_visa_status(payload: VisaStatusNotifyRequest) -> Dict[str, Any]:
             f"Expiry Date    : {payload.expiry_date or '—'}",
         ])
     html_body = _build_visa_email_html(payload, stage_message, members)
-    res = _send_smtp_email(subject, body, recipients, html_body=html_body)
+    caller_email = str(caller.get("email") or "").strip().lower()
+    caller_meta = caller.get("user_metadata") or {}
+    caller_name = str(caller_meta.get("full_name") or "").strip()
+    res = _send_smtp_email(
+        subject,
+        body,
+        recipients,
+        cc=["info@gowithus.in"],
+        html_body=html_body,
+        reply_to=caller_email,
+        from_email=caller_email,
+        from_name=caller_name,
+        smtp_override=caller_meta.get("smtp") if isinstance(caller_meta.get("smtp"), dict) else None,
+    )
     res["stage_comment"] = stage_message
     return res
 
@@ -727,29 +1740,61 @@ def _norm_hhmm(val: str) -> str:
     return f"{parts[0][:2]}:{parts[1][:2]}"
 
 
-def _time_diff_label(saved_hhmm: str, live_hhmm: str) -> str:
+def _time_diff_minutes(saved_hhmm: str, live_hhmm: str) -> Optional[int]:
     try:
         sh, sm = [int(x) for x in _norm_hhmm(saved_hhmm).split(":")]
         lh, lm = [int(x) for x in _norm_hhmm(live_hhmm).split(":")]
         diff = (lh * 60 + lm) - (sh * 60 + sm)
-        if diff == 0:
-            return ""
-        sign = "+" if diff > 0 else "-"
-        ad = abs(diff)
-        if ad >= 60:
-            h, m = divmod(ad, 60)
-            return f"{sign}{h}h {m}m" if m else f"{sign}{h}h"
-        return f"{sign}{ad}m"
+        if diff > 720:
+            diff -= 1440
+        elif diff < -720:
+            diff += 1440
+        return diff
     except Exception:
+        return None
+
+
+def _time_diff_label(saved_hhmm: str, live_hhmm: str) -> str:
+    diff = _time_diff_minutes(saved_hhmm, live_hhmm)
+    if diff is None or diff == 0:
         return ""
+    sign = "+" if diff > 0 else "-"
+    ad = abs(diff)
+    if ad >= 60:
+        h, m = divmod(ad, 60)
+        return f"{sign}{h}h {m}m" if m else f"{sign}{h}h"
+    return f"{sign}{ad}m"
+
+
+_LIVE_FLIGHT_CACHE: Dict[str, Dict[str, Any]] = {}
+_LIVE_FLIGHT_CACHE_TTL = 43200  # 12 hours (scoped by daily slot: 10 AM, 2 PM, 7 PM)
+
+
+def _get_daily_flight_slot(now_dt: Optional[datetime] = None) -> str:
+    dt = now_dt or datetime.now()
+    hr = dt.hour
+    if hr >= 19:
+        return f"{dt.date().isoformat()}_19"
+    if hr >= 14:
+        return f"{dt.date().isoformat()}_14"
+    if hr >= 10:
+        return f"{dt.date().isoformat()}_10"
+    prev_day = (dt.date() - timedelta(days=1)).isoformat()
+    return f"{prev_day}_19"
 
 
 @app.post("/api/flights/check-live", dependencies=[Depends(require_authenticated_user)])
 async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
+    import time
+
     serpapi_key = os.getenv("SERPAPI_API_KEY", "").strip()
     api_key = os.getenv("AVIATIONSTACK_API_KEY", "").strip()
-    is_configured = bool(serpapi_key or api_key)
+    airlabs_key = os.getenv("AIRLABS_API_KEY", "").strip()
+    is_configured = bool(serpapi_key or api_key or airlabs_key)
     results: List[Dict[str, Any]] = []
+    serpapi_exhausted = False
+    now_ts = time.time()
+    slot_tag = _get_daily_flight_slot()
 
     today_iso = datetime.now().date().isoformat()
     ssl_ctx = ssl.create_default_context()
@@ -789,6 +1834,12 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                 })
                 continue
 
+            cache_key = f"{slot_tag}|{flt_clean}|{target_iso}|{item.departure_time}|{item.arrival_time}"
+            cached_entry = _LIVE_FLIGHT_CACHE.get(cache_key)
+            if cached_entry and (now_ts - float(cached_entry.get("ts") or 0)) < _LIVE_FLIGHT_CACHE_TTL:
+                results.append({**cached_entry["result"], "id": item.id})
+                continue
+
             if not is_configured:
                 results.append({
                     "id": item.id,
@@ -801,13 +1852,16 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                 })
                 continue
 
-            if serpapi_key:
+            if serpapi_key and not serpapi_exhausted:
                 try:
                     s_resp = await client.get(
                         "https://serpapi.com/search.json",
                         params={"engine": "google", "q": google_query, "api_key": serpapi_key},
                     )
                     s_data = s_resp.json()
+                    if s_data.get("error"):
+                        serpapi_exhausted = True
+                        raise RuntimeError(str(s_data.get("error")))
                     flight_res = s_data.get("flight_result") or {}
                     dates_list = flight_res.get("dates") or []
 
@@ -872,26 +1926,17 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
 
                         live_status = str(matched_entry.get("status") or meta.get("status") or "Scheduled")
                         dep_delay = int(meta.get("departure_delay") or 0)
+                        dep_diff_mins = _time_diff_minutes(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else None
                         dep_diff = _time_diff_label(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else ""
-                        arr_diff = _time_diff_label(item.arrival_time, live_arr_time) if (item.arrival_time and live_arr_time) else ""
 
                         changes = []
-                        if exact_date_match and live_date and item.travel_date and live_date != item.travel_date:
-                            changes.append(f"Date changed: {item.travel_date} → {live_date}")
-                        if live_dep_time and item.departure_time and live_dep_time != _norm_hhmm(item.departure_time):
+                        if dep_diff_mins is not None and abs(dep_diff_mins) > 30:
                             changes.append(
                                 f"Departure changed: {item.departure_time} → {live_dep_time}"
                                 + (f" ({dep_diff})" if dep_diff else "")
                             )
-                        if live_arr_time and item.arrival_time and live_arr_time != _norm_hhmm(item.arrival_time):
-                            changes.append(
-                                f"Arrival changed: {item.arrival_time} → {live_arr_time}"
-                                + (f" ({arr_diff})" if arr_diff else "")
-                            )
-                        if exact_date_match and (any(w in live_status.lower() for w in ("delay", "cancel", "divert")) or dep_delay > 0):
-                            changes.append(
-                                f"Status: {live_status}" + (f" ({dep_delay} min delay)" if dep_delay > 0 else "")
-                            )
+                        if exact_date_match and dep_delay > 30 and not changes:
+                            changes.append(f"Status: {live_status} ({dep_delay} min delay)")
 
                         default_ok_msg = (
                             "On time (matches Google)."
@@ -912,7 +1957,7 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             "live_date": live_date,
                             "live_departure_time": live_dep_time,
                             "live_arrival_time": live_arr_time,
-                            "time_diff_label": dep_diff or arr_diff,
+                            "time_diff_label": dep_diff if (dep_diff_mins is not None and abs(dep_diff_mins) > 30) else "",
                             "message": " • ".join(changes) if changes else default_ok_msg,
                             "google_url": google_url,
                         })
@@ -932,7 +1977,7 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                         continue
                 except Exception as exc:
                     logger.warning("SerpApi flight check error: %s", type(exc).__name__)
-                    if not api_key:
+                    if not api_key and not airlabs_key:
                         results.append({
                             "id": item.id,
                             "flight_number": item.flight_number,
@@ -943,6 +1988,53 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             "google_url": google_url,
                         })
                         continue
+
+            if airlabs_key:
+                try:
+                    al_resp = await client.get(
+                        "https://airlabs.co/api/v9/flight",
+                        params={"api_key": airlabs_key, "flight_iata": flt_clean},
+                    )
+                    al_data = (al_resp.json() or {}).get("response") or {}
+                    if isinstance(al_data, dict) and al_data.get("dep_time"):
+                        dep_str = str(al_data.get("dep_estimated") or al_data.get("dep_time") or "")
+                        arr_str = str(al_data.get("arr_estimated") or al_data.get("arr_time") or "")
+                        al_status = str(al_data.get("status") or "").lower()
+                        al_date_iso = dep_str[:10] if len(dep_str) >= 10 else ""
+                        live_date = ""
+                        if len(al_date_iso) == 10 and "-" in al_date_iso:
+                            y, m, d = al_date_iso.split("-")
+                            live_date = f"{d}/{m}/{y}"
+                        live_dep_time = dep_str[11:16] if len(dep_str) >= 16 else ""
+                        live_arr_time = arr_str[11:16] if len(arr_str) >= 16 else ""
+                        saved_dep = _norm_hhmm(item.departure_time)
+                        saved_arr = _norm_hhmm(item.arrival_time)
+                        dep_changed = bool(saved_dep and live_dep_time and saved_dep != live_dep_time)
+                        arr_changed = bool(saved_arr and live_arr_time and saved_arr != live_arr_time)
+                        is_cancelled = "cancel" in al_status
+                        is_delayed = bool(al_data.get("delayed"))
+                        changed = is_cancelled or is_delayed or dep_changed or arr_changed
+                        res_obj = {
+                            "id": item.id,
+                            "flight_number": item.flight_number,
+                            "configured": True,
+                            "changed": changed,
+                            "status": al_status or ("changed" if changed else "on_time"),
+                            "live_date": live_date or item.travel_date,
+                            "live_departure_time": live_dep_time,
+                            "live_arrival_time": live_arr_time,
+                            "message": (
+                                f"Flight {flt_clean} {al_status or 'updated'}: Dep {live_dep_time}"
+                                if changed
+                                else f"On Time ({live_dep_time or 'Scheduled'})"
+                            ),
+                            "google_url": google_url,
+                        }
+                        _LIVE_FLIGHT_CACHE[cache_key] = {"ts": now_ts, "result": res_obj}
+                        results.append(res_obj)
+                        continue
+                except Exception:
+                    pass
 
             if not api_key:
                 results.append({
@@ -1014,17 +2106,18 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                 if len(live_arr_iso) >= 16:
                     live_arr_time = live_arr_iso[11:16]
 
+                dep_diff_mins = _time_diff_minutes(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else None
+                dep_diff = _time_diff_label(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else ""
+                delay_min = int(dep_info.get("delay") or 0)
                 changes = []
-                if live_date and item.travel_date and live_date != item.travel_date:
-                    changes.append(f"Date changed: {item.travel_date} → {live_date}")
-                if live_dep_time and item.departure_time and live_dep_time != item.departure_time:
-                    changes.append(f"Departure changed: {item.departure_time} → {live_dep_time}")
-                if live_arr_time and item.arrival_time and live_arr_time != item.arrival_time:
-                    changes.append(f"Arrival changed: {item.arrival_time} → {live_arr_time}")
-                if live_status in ("cancelled", "diverted") or (dep_info.get("delay") or 0) > 0:
-                    delay_min = dep_info.get("delay")
+                if dep_diff_mins is not None and abs(dep_diff_mins) > 30:
                     changes.append(
-                        f"Status: {live_status.title()}" + (f" ({delay_min} min delay)" if delay_min else "")
+                        f"Departure changed: {item.departure_time} → {live_dep_time}"
+                        + (f" ({dep_diff})" if dep_diff else "")
+                    )
+                if delay_min > 30 and not changes:
+                    changes.append(
+                        f"Status: {live_status.title()} ({delay_min} min delay)"
                     )
 
                 results.append({
@@ -1036,6 +2129,7 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                     "live_date": live_date,
                     "live_departure_time": live_dep_time,
                     "live_arrival_time": live_arr_time,
+                    "time_diff_label": dep_diff if (dep_diff_mins is not None and abs(dep_diff_mins) > 30) else "",
                     "message": " • ".join(changes) if changes else "On time (matches saved schedule).",
                     "google_url": google_url,
                 })
@@ -1053,14 +2147,39 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
     return {"results": results}
 
 
-@app.post("/api/flights/send-alert", dependencies=[Depends(require_authenticated_user)])
-def send_flight_change_alert(payload: FlightAlertRequest) -> Dict[str, Any]:
+_SENT_ALERTS_FILE = Path(__file__).resolve().parent.parent / ".sent_flight_alerts.json"
+
+
+def _load_sent_flight_alerts() -> set:
+    try:
+        if _SENT_ALERTS_FILE.is_file():
+            data = json.loads(_SENT_ALERTS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return set(str(x) for x in data)
+    except Exception:
+        pass
+    return set()
+
+
+def _save_sent_flight_alerts(keys: set) -> None:
+    try:
+        _SENT_ALERTS_FILE.write_text(json.dumps(sorted(keys)), encoding="utf-8")
+    except Exception:
+        pass
+
+
+@app.post("/api/flights/send-alert")
+def send_flight_change_alert(
+    payload: FlightAlertRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
     recipients: List[str] = []
     if (payload.customer_email or "").strip():
         recipients.append(payload.customer_email.strip())
-    alert_fallback = os.getenv("ALERT_EMAIL", "").strip() or os.getenv("SMTP_USER", "").strip()
-    if alert_fallback and alert_fallback not in recipients:
-        recipients.append(alert_fallback)
+    if not recipients:
+        alert_fallback = os.getenv("ALERT_EMAIL", "").strip() or os.getenv("SMTP_USER", "").strip()
+        if alert_fallback:
+            recipients.append(alert_fallback)
 
     if not recipients:
         return {
@@ -1068,6 +2187,24 @@ def send_flight_change_alert(payload: FlightAlertRequest) -> Dict[str, Any]:
             "configured": False,
             "recipient": "",
             "detail": "No recipient email available (set customer email or ALERT_EMAIL / SMTP_USER).",
+        }
+
+    alert_dedup_key = "|".join([
+        (payload.flight_number or "").strip().upper(),
+        (payload.pnr or "").strip().upper(),
+        (payload.saved_date or "").strip(),
+        (payload.live_date or "").strip(),
+        (payload.live_departure_time or "").strip(),
+        (payload.live_arrival_time or "").strip(),
+    ])
+    sent_keys = _load_sent_flight_alerts()
+    if alert_dedup_key in sent_keys:
+        return {
+            "sent": False,
+            "already_sent": True,
+            "configured": True,
+            "recipient": ", ".join(recipients),
+            "detail": "Email alert already sent once for this flight change.",
         }
 
     route = (
@@ -1093,7 +2230,23 @@ def send_flight_change_alert(payload: FlightAlertRequest) -> Dict[str, Any]:
         "",
         f"Verify on Google: {payload.google_url or '—'}",
     ])
-    return _send_smtp_email(subject, body, recipients)
+    caller_email = str(caller.get("email") or "").strip().lower()
+    caller_meta = caller.get("user_metadata") or {}
+    caller_name = str(caller_meta.get("full_name") or "").strip()
+    res = _send_smtp_email(
+        subject,
+        body,
+        recipients,
+        cc=["info@gowithus.in"],
+        reply_to=caller_email,
+        from_email=caller_email,
+        from_name=caller_name,
+        smtp_override=caller_meta.get("smtp") if isinstance(caller_meta.get("smtp"), dict) else None,
+    )
+    if res.get("sent"):
+        sent_keys.add(alert_dedup_key)
+        _save_sent_flight_alerts(sent_keys)
+    return res
 
 
 frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"

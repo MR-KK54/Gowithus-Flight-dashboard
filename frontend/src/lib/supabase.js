@@ -52,6 +52,162 @@ export const supabase = isSupabaseConfigured
     })
   : null
 
+export const APP_MODULES = [
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'customers', label: 'Customers' },
+  { id: 'travel', label: 'Air Ticket' },
+  { id: 'boarding_pass', label: 'Boarding Pass' },
+  { id: 'tour_calendar', label: 'Tour Calendar' },
+  { id: 'hotel', label: 'Hotel' },
+  { id: 'visa', label: 'Visa' },
+  { id: 'flight_report', label: 'Reports' },
+]
+
+export const ALL_MODULE_IDS = APP_MODULES.map((m) => m.id)
+
+const TEAM_USERS_TABLE = 'team_users'
+const TEAM_USERS_STORAGE_KEY = 'gowithus_team_users_v1'
+
+function readLocalTeamUsers() {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(TEAM_USERS_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeLocalTeamUsers(users) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(TEAM_USERS_STORAGE_KEY, JSON.stringify(users))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normalizeTeamUser(row) {
+  const email = (row.email || row.user_name || '').trim().toLowerCase()
+  const givenName = (row.given_name ?? row.givenName ?? '').trim()
+  const surname = (row.surname || '').trim()
+  const fullName =
+    (row.full_name ?? row.fullName ?? '').trim() ||
+    [givenName, surname].filter(Boolean).join(' ').trim() ||
+    email
+  const role = (row.role || 'staff') === 'super_admin' ? 'super_admin' : 'staff'
+  const rawModules = Array.isArray(row.modules) ? row.modules : ALL_MODULE_IDS
+  const modules =
+    role === 'super_admin'
+      ? [...ALL_MODULE_IDS]
+      : rawModules.filter((id) => ALL_MODULE_IDS.includes(id))
+  return {
+    email,
+    given_name: givenName,
+    surname,
+    full_name: fullName,
+    contact_no: (row.contact_no ?? row.contactNo ?? '').trim(),
+    role,
+    modules,
+    approved: row.approved !== false,
+    updated_at: row.updated_at || new Date().toISOString(),
+  }
+}
+
+export async function fetchTeamUsers() {
+  const localUsers = readLocalTeamUsers().map(normalizeTeamUser).filter((u) => u.email)
+  if (!supabase) return { users: localUsers, synced: false }
+  const mergedMap = new Map()
+  localUsers.forEach((u) => mergedMap.set(u.email, u))
+
+  let syncedFromBackend = false
+  try {
+    const resp = await apiFetch('/api/admin/list-users')
+    if (resp.ok) {
+      const json = await resp.json().catch(() => ({}))
+      if (Array.isArray(json.users) && json.users.length > 0) {
+        syncedFromBackend = true
+        json.users.forEach((row) => {
+          const normalized = normalizeTeamUser(row)
+          if (normalized.email) mergedMap.set(normalized.email, normalized)
+        })
+      }
+    }
+  } catch {
+    // ignore backend fallback error
+  }
+
+  let syncedFromTable = false
+  try {
+    const { data, error } = await supabase
+      .from(TEAM_USERS_TABLE)
+      .select('*')
+      .order('created_at', { ascending: true })
+    if (!error) {
+      syncedFromTable = true
+      ;(data || []).forEach((row) => {
+        const normalized = normalizeTeamUser(row)
+        if (normalized.email) mergedMap.set(normalized.email, normalized)
+      })
+    }
+  } catch {
+    // ignore table error
+  }
+
+  const merged = Array.from(mergedMap.values())
+  writeLocalTeamUsers(merged)
+  return { users: merged, synced: syncedFromTable || syncedFromBackend }
+}
+
+export async function upsertTeamUser(entry) {
+  const normalized = normalizeTeamUser(entry)
+  if (!normalized.email) throw new Error('User email is required.')
+
+  const localUsers = readLocalTeamUsers().map(normalizeTeamUser).filter((u) => u.email)
+  const idx = localUsers.findIndex((u) => u.email === normalized.email)
+  if (idx >= 0) {
+    localUsers[idx] = normalized
+  } else {
+    localUsers.push(normalized)
+  }
+  writeLocalTeamUsers(localUsers)
+
+  if (!supabase) return { user: normalized, synced: false }
+  try {
+    const upsertPayload = {
+      email: normalized.email,
+      given_name: normalized.given_name,
+      surname: normalized.surname,
+      full_name: normalized.full_name,
+      contact_no: normalized.contact_no,
+      role: normalized.role,
+      modules: normalized.modules,
+      approved: normalized.approved,
+      updated_at: normalized.updated_at,
+    }
+    let { data, error } = await supabase
+      .from(TEAM_USERS_TABLE)
+      .upsert(upsertPayload, { onConflict: 'email' })
+      .select()
+      .single()
+    if (error) {
+      // Fallback if team_users table does not yet have an 'approved' column
+      const { approved: _omit, ...basePayload } = upsertPayload
+      const retry = await supabase
+        .from(TEAM_USERS_TABLE)
+        .upsert(basePayload, { onConflict: 'email' })
+        .select()
+        .single()
+      if (retry.error) return { user: normalized, synced: false }
+      return { user: { ...normalizeTeamUser(retry.data), approved: normalized.approved }, synced: true }
+    }
+    return { user: normalizeTeamUser(data), synced: true }
+  } catch {
+    return { user: normalized, synced: false }
+  }
+}
+
 export async function createTeamUser({
   userName,
   email,
@@ -60,14 +216,64 @@ export async function createTeamUser({
   contactNo,
   password,
   role = 'staff',
+  modules = ALL_MODULE_IDS,
 }) {
   if (!isSupabaseConfigured) {
     throw new Error('Supabase authentication is not configured.')
   }
-  const cleanEmail = (email || userName || '').trim()
+  const cleanEmail = (email || userName || '').trim().toLowerCase()
   const cleanGivenName = (givenName || '').trim()
   const cleanSurname = (surname || '').trim()
   const fullName = [cleanGivenName, cleanSurname].filter(Boolean).join(' ').trim() || cleanEmail
+  const cleanRole = role === 'super_admin' ? 'super_admin' : 'staff'
+  const cleanModules =
+    cleanRole === 'super_admin'
+      ? [...ALL_MODULE_IDS]
+      : (Array.isArray(modules) ? modules : ALL_MODULE_IDS).filter((id) =>
+          ALL_MODULE_IDS.includes(id)
+        )
+  // Try backend Admin API first (auto-confirms user immediately if SUPABASE_SERVICE_ROLE_KEY is set)
+  try {
+    const adminResp = await apiFetch('/api/admin/create-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: cleanEmail,
+        password,
+        given_name: cleanGivenName,
+        surname: cleanSurname,
+        full_name: fullName,
+        contact_no: (contactNo || '').trim(),
+        role: cleanRole,
+        modules: cleanModules,
+      }),
+    })
+    if (adminResp.ok) {
+      const adminData = await adminResp.json()
+      await upsertTeamUser({
+        email: cleanEmail,
+        given_name: cleanGivenName,
+        surname: cleanSurname,
+        full_name: fullName,
+        contact_no: (contactNo || '').trim(),
+        role: cleanRole,
+        modules: cleanModules,
+      })
+      return { ...adminData, needsEmailConfirmation: false }
+    }
+    if (adminResp.status !== 501 && adminResp.status !== 404 && adminResp.status !== 405) {
+      const errJson = await adminResp.json().catch(() => ({}))
+      if (errJson.detail) throw new Error(errJson.detail)
+    }
+  } catch (err) {
+    if (err?.message && !/501|not configured|fetch/i.test(err.message)) {
+      // Only rethrow real validation/Supabase errors, otherwise fall back to client signUp
+      if (!/Failed to fetch|NetworkError/i.test(err.message)) {
+        throw err
+      }
+    }
+  }
+
   const tempClient = createClient(supabaseUrl, supabaseKey, {
     auth: {
       persistSession: false,
@@ -84,17 +290,285 @@ export async function createTeamUser({
         surname: cleanSurname,
         full_name: fullName,
         contact_no: (contactNo || '').trim(),
-        role: role === 'super_admin' ? 'super_admin' : 'staff',
+        role: cleanRole,
+        modules: cleanModules,
       },
     },
   })
   if (error) throw error
+  if (Array.isArray(data?.user?.identities) && data.user.identities.length === 0) {
+    throw new Error(
+      'This email already exists in Supabase Auth. Use "Forgot password?" on the Sign in screen or reset the password in Supabase Dashboard → Authentication → Users.'
+    )
+  }
+  await upsertTeamUser({
+    email: cleanEmail,
+    given_name: cleanGivenName,
+    surname: cleanSurname,
+    full_name: fullName,
+    contact_no: (contactNo || '').trim(),
+    role: cleanRole,
+    modules: cleanModules,
+  })
+  return { ...data, needsEmailConfirmation: Boolean(data?.user && !data?.session) }
+}
+
+export async function updateTeamUserDetails(oldEmail, entry) {
+  const cleanOld = String(oldEmail || entry?.email || '').trim().toLowerCase()
+  const cleanNew = String(entry?.email || cleanOld).trim().toLowerCase()
+  const cleanGiven = String(entry?.given_name || '').trim()
+  const cleanSur = String(entry?.surname || '').trim()
+  const computedFullName =
+    String(entry?.full_name || '').trim() ||
+    [cleanGiven, cleanSur].filter(Boolean).join(' ').trim() ||
+    cleanNew
+  const saved = await upsertTeamUser({
+    ...entry,
+    email: cleanNew,
+    given_name: cleanGiven,
+    surname: cleanSur,
+    full_name: computedFullName,
+  })
+  if (cleanOld && cleanNew && cleanOld !== cleanNew) {
+    const localUsers = readLocalTeamUsers()
+      .map(normalizeTeamUser)
+      .filter((u) => u.email && u.email !== cleanOld)
+    writeLocalTeamUsers(localUsers)
+    if (supabase) {
+      await supabase.from(TEAM_USERS_TABLE).delete().eq('email', cleanOld).catch(() => {})
+    }
+  }
+  try {
+    await apiFetch('/api/admin/update-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        old_email: cleanOld,
+        email: cleanNew,
+        given_name: cleanGiven,
+        surname: cleanSur,
+        full_name: computedFullName,
+        contact_no: entry?.contact_no || '',
+        role: entry?.role || 'staff',
+        modules: Array.isArray(entry?.modules) ? entry.modules : [],
+        approved: entry?.approved !== false,
+        smtp_password: entry?.smtp_password || '',
+      }),
+    })
+  } catch {
+    // ignore if offline
+  }
+  return saved
+}
+
+export async function sendRegistrationOtp({ givenName, surname, email, contactNo, password }) {
+  const cleanEmail = (email || '').trim().toLowerCase()
+  const cleanGiven = (givenName || '').trim()
+  const cleanSur = (surname || '').trim()
+  const fullName = [cleanGiven, cleanSur].filter(Boolean).join(' ').trim() || cleanEmail
+  const resp = await apiFetch('/api/auth/register-send-otp', {
+    skipAuth: true,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: cleanEmail,
+      password,
+      given_name: cleanGiven,
+      surname: cleanSur,
+      full_name: fullName,
+      contact_no: (contactNo || '').trim(),
+    }),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Failed to send registration OTP.')
   return data
+}
+
+export async function verifyRegistrationOtp({ givenName, surname, email, contactNo, otp }) {
+  const cleanEmail = (email || '').trim().toLowerCase()
+  const cleanGiven = (givenName || '').trim()
+  const cleanSur = (surname || '').trim()
+  const fullName = [cleanGiven, cleanSur].filter(Boolean).join(' ').trim() || cleanEmail
+  const resp = await apiFetch('/api/auth/register-verify-otp', {
+    skipAuth: true,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: cleanEmail, otp }),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Invalid OTP.')
+
+  await upsertTeamUser({
+    email: cleanEmail,
+    given_name: cleanGiven,
+    surname: cleanSur,
+    full_name: fullName,
+    contact_no: (contactNo || '').trim(),
+    role: 'staff',
+    modules: [...ALL_MODULE_IDS],
+    approved: true,
+  })
+  return data
+}
+
+export async function registerPendingUser({ givenName, surname, email, contactNo, password }) {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase authentication is not configured.')
+  }
+  const cleanEmail = (email || '').trim().toLowerCase()
+  const cleanGiven = (givenName || '').trim()
+  const cleanSur = (surname || '').trim()
+  const fullName = [cleanGiven, cleanSur].filter(Boolean).join(' ').trim() || cleanEmail
+
+  let usedBackend = false
+  try {
+    const resp = await apiFetch('/api/auth/register-pending', {
+      skipAuth: true,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: cleanEmail,
+        password,
+        given_name: cleanGiven,
+        surname: cleanSur,
+        full_name: fullName,
+        contact_no: (contactNo || '').trim(),
+      }),
+    })
+    if (resp.ok) {
+      usedBackend = true
+    } else if (resp.status !== 501 && resp.status !== 404 && resp.status !== 405) {
+      const errJson = await resp.json().catch(() => ({}))
+      if (errJson.detail) throw new Error(errJson.detail)
+    }
+  } catch (err) {
+    if (err?.message && !/501|not configured|Failed to fetch|NetworkError/i.test(err.message)) {
+      throw err
+    }
+  }
+
+  if (!usedBackend) {
+    const tempClient = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+    const { data, error } = await tempClient.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        data: {
+          user_name: cleanEmail,
+          given_name: cleanGiven,
+          surname: cleanSur,
+          full_name: fullName,
+          contact_no: (contactNo || '').trim(),
+          role: 'staff',
+          approved: false,
+        },
+      },
+    })
+    if (error) throw error
+    if (Array.isArray(data?.user?.identities) && data.user.identities.length === 0) {
+      throw new Error('This email is already registered.')
+    }
+  }
+
+  await upsertTeamUser({
+    email: cleanEmail,
+    given_name: cleanGiven,
+    surname: cleanSur,
+    full_name: fullName,
+    contact_no: (contactNo || '').trim(),
+    role: 'staff',
+    modules: [...ALL_MODULE_IDS],
+    approved: false,
+  })
+  return { registered: true, email: cleanEmail }
+}
+
+export async function sendPasswordChangeOtp() {
+  const resp = await apiFetch('/api/auth/send-password-otp', { method: 'POST' })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Failed to send OTP.')
+  return data
+}
+
+export async function verifyPasswordChangeOtp(otp, newPassword) {
+  const resp = await apiFetch('/api/auth/verify-password-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ otp, new_password: newPassword }),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Failed to verify OTP.')
+  return data
+}
+
+export async function sendForgotPasswordOtp(email) {
+  const resp = await apiFetch('/api/auth/forgot-password-otp', {
+    skipAuth: true,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Failed to send reset OTP.')
+  return data
+}
+
+export async function resetPasswordWithOtp(email, otp, newPassword) {
+  const resp = await apiFetch('/api/auth/reset-password-otp', {
+    skipAuth: true,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, otp, new_password: newPassword }),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Failed to reset password.')
+  return data
+}
+
+export async function deleteTeamUser(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase()
+  if (!cleanEmail) throw new Error('User email is required.')
+
+  try {
+    await apiFetch('/api/admin/delete-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail }),
+    })
+  } catch {
+    // proceed with directory/local removal even if offline
+  }
+
+  const localUsers = readLocalTeamUsers()
+    .map(normalizeTeamUser)
+    .filter((u) => u.email && u.email !== cleanEmail)
+  writeLocalTeamUsers(localUsers)
+
+  if (!supabase) return { deleted: true, synced: false }
+  try {
+    const { error } = await supabase.from(TEAM_USERS_TABLE).delete().eq('email', cleanEmail)
+    if (error) return { deleted: true, synced: false }
+    return { deleted: true, synced: true }
+  } catch {
+    return { deleted: true, synced: false }
+  }
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
 
 export async function apiFetch(input, init = {}) {
+  const { skipAuth = false, ...fetchInit } = init
+  const url =
+    typeof input === 'string' && input.startsWith('/api') && API_BASE
+      ? `${API_BASE}${input}`
+      : input
+
+  if (skipAuth) {
+    return fetch(url, fetchInit)
+  }
+
   if (!supabase) {
     throw new Error('Supabase authentication is not configured.')
   }
@@ -105,13 +579,9 @@ export async function apiFetch(input, init = {}) {
     throw new Error('Sign in before using the application.')
   }
 
-  const headers = new Headers(init.headers || {})
+  const headers = new Headers(fetchInit.headers || {})
   headers.set('Authorization', `Bearer ${data.session.access_token}`)
-  const url =
-    typeof input === 'string' && input.startsWith('/api') && API_BASE
-      ? `${API_BASE}${input}`
-      : input
-  return fetch(url, { ...init, headers })
+  return fetch(url, { ...fetchInit, headers })
 }
 
 const TABLE = 'passport_records'
@@ -356,6 +826,46 @@ export async function checkDatabaseHealth() {
 }
 
 const TRAVEL_TABLE = 'travel_events'
+const TRAVEL_META_CACHE_KEY = 'gowithus_travel_meta_cache_v1'
+
+function readTravelMetaCache() {
+  try {
+    if (typeof window === 'undefined') return {}
+    const raw = window.localStorage.getItem(TRAVEL_META_CACHE_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeTravelMetaCache(ev) {
+  try {
+    if (typeof window === 'undefined' || !ev?.id) return
+    const cache = readTravelMetaCache()
+    cache[String(ev.id)] = {
+      passenger_count: Math.max(1, Number(ev.passenger_count) || 1),
+      passengers: Array.isArray(ev.passengers) ? ev.passengers : [],
+      client_id: ev.client_id || '',
+      client_name: ev.client_name || '',
+      trip_type: ev.trip_type || 'one_way',
+    }
+    window.localStorage.setItem(TRAVEL_META_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function extractPaxFromNotes(rawNotes) {
+  const str = String(rawNotes || '')
+  const match = str.match(/\s*\[PAX_META:(\{.*\})\]$/)
+  if (!match) return { cleanNotes: str, meta: null }
+  try {
+    const meta = JSON.parse(match[1])
+    return { cleanNotes: str.slice(0, match.index).trim(), meta }
+  } catch {
+    return { cleanNotes: str, meta: null }
+  }
+}
 
 export async function fetchTravelEvents() {
   if (!supabase) return []
@@ -364,12 +874,45 @@ export async function fetchTravelEvents() {
     .select('*')
     .order('created_at', { ascending: true })
   if (error) throw error
-  return data || []
+  const metaCache = readTravelMetaCache()
+  return (data || []).map((row) => {
+    const cached = metaCache[String(row.id)] || {}
+    const { cleanNotes, meta: noteMeta } = extractPaxFromNotes(row.notes)
+    const passengers =
+      Array.isArray(row.passengers) && row.passengers.length > 0
+        ? row.passengers
+        : Array.isArray(noteMeta?.passengers) && noteMeta.passengers.length > 0
+          ? noteMeta.passengers
+          : Array.isArray(cached.passengers) && cached.passengers.length > 0
+            ? cached.passengers
+            : row.passenger_name
+              ? [row.passenger_name]
+              : []
+    const passengerCount = Math.max(
+      1,
+      Number(row.passenger_count) ||
+        Number(noteMeta?.passenger_count) ||
+        Number(cached.passenger_count) ||
+        passengers.length ||
+        1
+    )
+    return {
+      ...row,
+      notes: cleanNotes,
+      passenger_count: passengerCount,
+      passengers,
+      client_id: row.client_id || noteMeta?.client_id || cached.client_id || '',
+      client_name: row.client_name || noteMeta?.client_name || cached.client_name || '',
+      trip_type: noteMeta?.trip_type || cached.trip_type || row.trip_type || 'one_way',
+    }
+  })
 }
 
 export async function upsertTravelEvent(ev) {
+  writeTravelMetaCache(ev)
   if (!supabase) return ev
-  const row = {
+  const cleanNotes = extractPaxFromNotes(ev.notes).cleanNotes
+  const baseRow = {
     id: String(ev.id),
     passenger_name: ev.passenger_name || '',
     passport_number: ev.passport_number || '',
@@ -390,14 +933,53 @@ export async function upsertTravelEvent(ev) {
     return_departure_time: ev.return_departure_time || '',
     return_arrival_time: ev.return_arrival_time || '',
     issue_from: ev.issue_from || '',
-    notes: ev.notes || '',
+    notes: cleanNotes,
   }
-  const { data, error } = await supabase
+  const paxList = Array.isArray(ev.passengers) ? ev.passengers : []
+  const paxCount = Math.max(1, Number(ev.passenger_count) || paxList.length || 1)
+  const extendedRow = {
+    ...baseRow,
+    passenger_count: paxCount,
+    passengers: paxList,
+    client_id: ev.client_id || '',
+    client_name: ev.client_name || '',
+  }
+  let { data, error } = await supabase
     .from(TRAVEL_TABLE)
-    .upsert(row, { onConflict: 'id' })
+    .upsert(extendedRow, { onConflict: 'id' })
     .select()
     .single()
-  if (error) throw error
+  if (error) {
+    // Fallback if Supabase travel_events table does not yet have extended columns:
+    // store pax metadata cleanly in notes so it persists across all devices.
+    const metaJson = JSON.stringify({
+      passenger_count: paxCount,
+      passengers: paxList,
+      client_id: ev.client_id || '',
+      client_name: ev.client_name || '',
+      trip_type: ev.trip_type || 'one_way',
+    })
+    const fallbackRow = {
+      ...baseRow,
+      trip_type: ev.trip_type === 'return_only' ? 'one_way' : baseRow.trip_type,
+      notes: `${cleanNotes ? `${cleanNotes} ` : ''}[PAX_META:${metaJson}]`,
+    }
+    const retry = await supabase
+      .from(TRAVEL_TABLE)
+      .upsert(fallbackRow, { onConflict: 'id' })
+      .select()
+      .single()
+    if (retry.error) throw retry.error
+    data = {
+      ...retry.data,
+      notes: cleanNotes,
+      passenger_count: paxCount,
+      passengers: paxList,
+      client_id: ev.client_id || '',
+      client_name: ev.client_name || '',
+      trip_type: ev.trip_type || 'one_way',
+    }
+  }
   return data
 }
 
@@ -448,4 +1030,115 @@ export async function deleteVisaRecord(id) {
   if (!supabase) return
   const { error } = await supabase.from(VISA_TABLE).delete().eq('id', String(id))
   if (error) throw error
+}
+
+const TOUR_TABLE = 'tour_events'
+const HOTEL_TABLE = 'hotel_events'
+const SETTINGS_TABLE = 'app_settings'
+
+export async function fetchTourEvents() {
+  if (!supabase) return []
+  const { data, error } = await supabase
+    .from(TOUR_TABLE)
+    .select('*')
+    .order('created_at', { ascending: true })
+  if (error) throw error
+  return (data || []).map((row) => ({ ...(row.payload || {}), id: row.id }))
+}
+
+export async function upsertTourEvent(t) {
+  if (!supabase) return t
+  const id = String(t.id)
+  const { data, error } = await supabase
+    .from(TOUR_TABLE)
+    .upsert({ id, payload: { ...t, id }, updated_at: new Date().toISOString() }, { onConflict: 'id' })
+    .select()
+    .single()
+  if (error) throw error
+  return { ...(data?.payload || t), id: data?.id || id }
+}
+
+export async function deleteTourEvent(id) {
+  if (!supabase) return
+  const { error } = await supabase.from(TOUR_TABLE).delete().eq('id', String(id))
+  if (error) throw error
+}
+
+export async function fetchHotelEvents() {
+  if (!supabase) return []
+  const { data, error } = await supabase
+    .from(HOTEL_TABLE)
+    .select('*')
+    .order('created_at', { ascending: true })
+  if (error) throw error
+  return (data || []).map((row) => ({ ...(row.payload || {}), id: row.id }))
+}
+
+export async function upsertHotelEvent(h) {
+  if (!supabase) return h
+  const id = String(h.id)
+  const { data, error } = await supabase
+    .from(HOTEL_TABLE)
+    .upsert({ id, payload: { ...h, id }, updated_at: new Date().toISOString() }, { onConflict: 'id' })
+    .select()
+    .single()
+  if (error) throw error
+  return { ...(data?.payload || h), id: data?.id || id }
+}
+
+export async function deleteHotelEvent(id) {
+  if (!supabase) return
+  const { error } = await supabase.from(HOTEL_TABLE).delete().eq('id', String(id))
+  if (error) throw error
+}
+
+export async function fetchAppSetting(key) {
+  if (!supabase) return null
+  const { data, error } = await supabase
+    .from(SETTINGS_TABLE)
+    .select('value')
+    .eq('key', String(key))
+    .maybeSingle()
+  if (error) throw error
+  return data?.value ?? null
+}
+
+export function scheduleDailyFlightSlotChecks(callback) {
+  // Run once on mount (served from backend's slot cache) and then only at 10:00 AM, 2:00 PM (14:00), and 7:00 PM (19:00)
+  const SLOTS = [10, 14, 19]
+  callback()
+  let timerId = null
+  const scheduleNext = () => {
+    const now = new Date()
+    const upcoming = []
+    for (const hr of SLOTS) {
+      const target = new Date(now)
+      target.setHours(hr, 0, 0, 0)
+      if (target > now) upcoming.push(target)
+    }
+    if (upcoming.length === 0) {
+      const tomorrow = new Date(now)
+      tomorrow.setDate(tomorrow.getDate() + 1)
+      tomorrow.setHours(SLOTS[0], 0, 0, 0)
+      upcoming.push(tomorrow)
+    }
+    const waitMs = Math.max(1000, upcoming[0].getTime() - now.getTime())
+    timerId = setTimeout(() => {
+      callback()
+      scheduleNext()
+    }, waitMs)
+  }
+  scheduleNext()
+  return () => {
+    if (timerId) clearTimeout(timerId)
+  }
+}
+
+export async function upsertAppSetting(key, value) {
+  if (!supabase) return value
+  const { error } = await supabase
+    .from(SETTINGS_TABLE)
+    .upsert({ key: String(key), value, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) throw error
+  return value
 }

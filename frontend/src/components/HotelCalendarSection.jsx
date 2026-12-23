@@ -100,9 +100,18 @@ export default function HotelCalendarSection({
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1).getDay()
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+    const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate()
     const cells = []
-    for (let i = 0; i < firstDay; i++) cells.push(null)
-    for (let d = 1; d <= daysInMonth; d++) cells.push(d)
+    for (let i = firstDay - 1; i >= 0; i--) {
+      cells.push({ day: prevMonthDays - i, offset: -1 })
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      cells.push({ day: d, offset: 0 })
+    }
+    let nextDay = 1
+    while (cells.length % 7 !== 0) {
+      cells.push({ day: nextDay++, offset: 1 })
+    }
     return cells
   }, [viewYear, viewMonth])
 
@@ -314,39 +323,6 @@ export default function HotelCalendarSection({
 
   return (
     <div className="space-y-5">
-      {/* Top Bar (matching Air Ticket) */}
-      <div className="flex items-center justify-between gap-3">
-        {onBack ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Dashboard</span>
-          </button>
-        ) : (
-          <div />
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            if (showAddForm) {
-              setShowAddForm(false)
-              setEditingHotelId(null)
-            } else {
-              resetForm()
-              setShowAddForm(true)
-            }
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>{showAddForm ? 'Close Form' : 'Add Hotel'}</span>
-        </button>
-      </div>
-
       {/* Add / Edit Hotel Booking & Voucher Form */}
       {showAddForm && (
         <section className="rounded-2xl border border-blue-200 bg-white p-6 shadow-sm">
@@ -631,26 +607,49 @@ export default function HotelCalendarSection({
 
       {/* Month Calendar Grid */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-4 flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#2474E5]">
               <Hotel className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900">
                 Hotel Calendar — {monthLabel}
               </h2>
-              <p className="text-xs text-slate-500">
-                {hotels.length} total scheduled hotel booking(s)
-              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (showAddForm) {
+                  setShowAddForm(false)
+                  setEditingHotelId(null)
+                } else {
+                  resetForm()
+                  setShowAddForm(true)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{showAddForm ? 'Close Form' : 'Add Hotel'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-[#1d63dc] to-[#2b7fff] px-4 py-2.5 text-white shadow-xs">
+          <span className="inline-flex items-center gap-2 text-sm font-bold tracking-wide">
+            <Hotel className="h-4 w-4" />
+            {monthLabel}
+          </span>
+
+          <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/25 bg-white/10 divide-x divide-white/20">
             <button
               type="button"
               onClick={handlePrevMonth}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-50"
+              className="p-1.5 text-white transition hover:bg-white/20"
               aria-label="Previous month"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -658,14 +657,14 @@ export default function HotelCalendarSection({
             <button
               type="button"
               onClick={handleToday}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="px-3 py-1 text-xs font-semibold text-white transition hover:bg-white/20"
             >
               Today
             </button>
             <button
               type="button"
               onClick={handleNextMonth}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-50"
+              className="p-1.5 text-white transition hover:bg-white/20"
               aria-label="Next month"
             >
               <ChevronRight className="h-4 w-4" />
@@ -673,22 +672,37 @@ export default function HotelCalendarSection({
           </div>
         </div>
 
-        <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          {WEEKDAYS.map((w) => (
-            <div key={w} className="py-1">
+        <div className="mb-1.5 grid grid-cols-7 gap-2 text-center text-[10.5px] font-bold uppercase tracking-widest text-slate-400">
+          {WEEKDAYS.map((w, i) => (
+            <div
+              key={w}
+              className={`py-1 ${i === 0 || i === 6 ? 'text-sky-600/80' : 'text-slate-400'}`}
+            >
               {w}
             </div>
           ))}
         </div>
 
-        <div className="mt-1 grid grid-cols-7 gap-2">
-          {calendarCells.map((day, idx) => {
-            if (!day) {
+        <div className="grid grid-cols-7 gap-2">
+          {calendarCells.map((cell, idx) => {
+            const { day, offset } = cell
+            if (offset !== 0) {
+              const targetDate = new Date(viewYear, viewMonth + offset, day)
               return (
-                <div
-                  key={`empty-${idx}`}
-                  className="min-h-[76px] rounded-xl border border-slate-100 bg-slate-50/40"
-                />
+                <button
+                  key={`adj-${offset}-${day}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setViewYear(targetDate.getFullYear())
+                    setViewMonth(targetDate.getMonth())
+                    setSelectedDay(day)
+                  }}
+                  className="flex min-h-[92px] w-full flex-col rounded-xl border border-slate-100/80 bg-slate-50/50 p-2 text-left opacity-55 transition hover:border-slate-200 hover:bg-slate-50 hover:opacity-80"
+                >
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[11px] font-semibold text-slate-400">
+                    {day}
+                  </span>
+                </button>
               )
             }
             const dayHotels = hotelsByDay[day] || []
@@ -697,38 +711,66 @@ export default function HotelCalendarSection({
               viewMonth === today.getMonth() &&
               viewYear === today.getFullYear()
             const isSelected = selectedDay === day
+            const cellDate = new Date(viewYear, viewMonth, day)
+            const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+            const isPastDay = cellDate < todayStart
 
             return (
               <button
                 key={`day-${day}`}
                 type="button"
                 onClick={() => setSelectedDay(isSelected ? null : day)}
-                className={`flex min-h-[76px] flex-col items-start justify-start rounded-xl border p-2 text-left transition ${
+                className={`flex min-h-[92px] w-full flex-col rounded-xl border p-2 text-left transition focus:outline-none ${
                   isSelected
-                    ? 'border-[#2474E5] bg-blue-50/60 ring-1 ring-[#2474E5]'
+                    ? 'border-[#1d6ce0] bg-blue-50/90 shadow-sm ring-2 ring-[#1d6ce0]/30'
                     : isToday
-                      ? 'border-blue-300 bg-white'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+                      ? 'border-[#1d6ce0] border-t-[3px] bg-sky-50/50 shadow-xs'
+                      : dayHotels.length > 0
+                        ? 'border-sky-200/90 border-t-[3px] border-t-[#2474E5] bg-white shadow-2xs hover:bg-sky-50/30'
+                        : 'border-slate-100 bg-white hover:border-slate-200 hover:bg-slate-50/60'
                 }`}
               >
-                <span
-                  className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                    isToday ? 'bg-[#2474E5] text-white' : 'text-slate-700'
-                  }`}
-                >
-                  {day}
-                </span>
-                <div className="mt-1 w-full space-y-1">
+                <div className="flex w-full items-center justify-between">
+                  <span
+                    className={`inline-flex h-6 w-6 items-center justify-center rounded-lg text-[11px] font-bold ${
+                      isToday
+                        ? 'bg-[#1d6ce0] text-white shadow-2xs'
+                        : isSelected
+                          ? 'bg-blue-100 text-[#1d6ce0]'
+                          : 'text-slate-800'
+                    }`}
+                  >
+                    {day}
+                  </span>
+                  {isToday && (
+                    <span className="rounded-full bg-[#1d6ce0]/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-[#1d6ce0]">
+                      Today
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 w-full space-y-1">
                   {dayHotels.slice(0, 2).map((ev) => (
                     <div
                       key={`${ev.id}-${day}`}
-                      className="truncate rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800"
+                      className={`flex items-center justify-between gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                        isPastDay
+                          ? 'border-[#DFC5A6] bg-[#F5E6D3] text-[#7C4A21]'
+                          : isToday
+                            ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                            : 'border-amber-300 bg-amber-100 text-amber-900'
+                      }`}
+                      title={`${ev.passenger_name || ev.hotel_name}${ev.city ? ` • ${ev.city}` : ''}`}
                     >
-                      {ev.passenger_name || ev.hotel_name}
+                      <span className="truncate">{ev.passenger_name || ev.hotel_name}</span>
+                      {ev.city && (
+                        <span className="shrink-0 font-mono text-[8.5px] font-bold opacity-80">
+                          {ev.city.slice(0, 3).toUpperCase()}
+                        </span>
+                      )}
                     </div>
                   ))}
                   {dayHotels.length > 2 && (
-                    <div className="px-1 text-[10px] font-semibold text-slate-400">
+                    <div className="px-1 text-[9.5px] font-semibold text-[#1d6ce0]">
                       +{dayHotels.length - 2} more
                     </div>
                   )}

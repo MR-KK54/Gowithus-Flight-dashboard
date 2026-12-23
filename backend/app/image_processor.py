@@ -216,7 +216,7 @@ def enhance_for_ocr(img: np.ndarray, strong: bool = False) -> np.ndarray:
     return out
 
 
-def image_to_base64_jpeg(img: np.ndarray, max_width: int = 1200, quality: int = 86) -> str:
+def image_to_base64_jpeg(img: np.ndarray, max_width: int = 2200, quality: int = 95) -> str:
     """Encode an RGB numpy array as a base64 data URI JPEG for preview."""
     h, w = img.shape[:2]
     preview = img

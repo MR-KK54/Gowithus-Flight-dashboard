@@ -2,27 +2,69 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeft, ExternalLink, MapPin, Pencil, Search, Ticket, X } from 'lucide-react'
 
 const AIRLINE_CHECKIN_URLS = {
+  // Domestic
   '6E': { name: 'IndiGo', url: 'https://www.goindigo.in/web-check-in.html' },
-  AI: { name: 'Air India', url: 'https://www.airindia.com/in/en/manage/web-check-in.html' },
-  IX: { name: 'Air India Express', url: 'https://www.airindiaexpress.com/check-in' },
-  UK: { name: 'Vistara / Air India', url: 'https://www.airindia.com/in/en/manage/web-check-in.html' },
   SG: { name: 'SpiceJet', url: 'https://www.spicejet.com/checkin' },
   QP: { name: 'Akasa Air', url: 'https://www.akasaair.com/check-in' },
-  EK: { name: 'Emirates', url: 'https://www.emirates.com/english/manage-booking/online-check-in/' },
-  EY: { name: 'Etihad Airways', url: 'https://www.etihad.com/en/manage/check-in' },
-  QR: { name: 'Qatar Airways', url: 'https://www.qatarairways.com/en/services-checking-in.html' },
-  SQ: { name: 'Singapore Airlines', url: 'https://www.singaporeair.com/en_UK/plan-and-book/check-in-online/' },
-  TR: { name: 'Scoot', url: 'https://checkin.flyscoot.com/' },
-  TG: { name: 'Thai Airways', url: 'https://www.thaiairways.com/en_TH/manage/i_checkin.page' },
-  MH: { name: 'Malaysia Airlines', url: 'https://www.malaysiaairlines.com/hq/en/plan-your-trip/check-in.html' },
+  // International (configured carriers only)
   AK: { name: 'AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
-  FD: { name: 'Thai AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
-  FZ: { name: 'flydubai', url: 'https://www.flydubai.com/en/flying-with-us/check-in/online-check-in' },
-  WY: { name: 'Oman Air', url: 'https://www.omanair.com/en/manage/online-check-in' },
-  GF: { name: 'Gulf Air', url: 'https://www.gulfair.com/before-you-travel/check-in' },
-  SV: { name: 'Saudia', url: 'https://www.saudia.com/before-you-fly/check-in/online-check-in' },
-  LH: { name: 'Lufthansa', url: 'https://www.lufthansa.com/in/en/online-check-in' },
-  BA: { name: 'British Airways', url: 'https://www.britishairways.com/travel/olcilandingpage/public/en_gb' },
+  FD: { name: 'AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
+  D7: { name: 'AirAsia X', url: 'https://www.airasia.com/check-in/v2/en/gb' },
+  QZ: { name: 'AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
+  Z2: { name: 'AirAsia', url: 'https://www.airasia.com/check-in/v2/en/gb' },
+  EK: { name: 'Emirates', url: 'https://www.emirates.com/english/manage-booking/online-check-in/' },
+  SQ: { name: 'Singapore Airlines', url: 'https://www.singaporeair.com/en_UK/plan-and-book/check-in-online/' },
+  MH: { name: 'Malaysia Airlines', url: 'https://www.malaysiaairlines.com/hq/en/plan-your-trip/check-in.html' },
+  QR: { name: 'Qatar Airways', url: 'https://cki.qatarairways.com/cki/dashboard' },
+  AI: { name: 'Air India', url: 'https://www.airindia.com/in/en/manage/web-checkin.html' },
+  UK: { name: 'Air India', url: 'https://www.airindia.com/in/en/manage/web-checkin.html' },
+  IX: { name: 'Air India Express', url: 'https://www.airindiaexpress.com/checkin-home' },
+  G9: { name: 'Air Arabia', url: 'https://webcheckin.airarabia.com/accelaero/en/index.html#/en' },
+  '3O': { name: 'Air Arabia', url: 'https://webcheckin.airarabia.com/accelaero/en/index.html#/en' },
+  E5: { name: 'Air Arabia', url: 'https://webcheckin.airarabia.com/accelaero/en/index.html#/en' },
+}
+
+const ALLOWED_INTL_AIRLINE_CODES = new Set([
+  'AK', 'FD', 'D7', 'QZ', 'Z2', // AirAsia
+  'EK', // Emirates
+  'SQ', // Singapore Airlines
+  'MH', // Malaysia Airlines
+  'QR', // Qatar Airways
+  'AI', 'UK', // Air India
+  'IX', // Air India Express
+  'G9', '3O', 'E5', // Air Arabia
+])
+
+const DOMESTIC_ONLY_AIRLINE_CODES = new Set(['6E', 'SG', 'QP'])
+
+const INDIAN_AIRPORTS = new Set([
+  'DEL', 'BOM', 'BLR', 'MAA', 'HYD', 'CCU', 'COK', 'CJB', 'PNQ', 'AMD',
+  'GOI', 'GOX', 'JAI', 'LKO', 'TRV', 'IXC', 'IXM', 'TRZ', 'VNS', 'PAT',
+  'BBI', 'GAU', 'SXR', 'IXZ', 'IXE', 'CCJ', 'CNN', 'VTZ', 'NAG', 'IDR',
+  'STV', 'BDQ', 'RPR', 'IXR', 'IXB', 'ATQ', 'IXJ', 'UDR', 'JDH', 'IXA',
+  'IMF', 'DIB', 'IXS', 'VGA', 'TIR', 'HBX', 'IXG', 'MYQ', 'BHO', 'JLR',
+])
+
+export function isInternationalRoute(fromCode, toCode) {
+  const f = (fromCode || '').trim().toUpperCase()
+  const t = (toCode || '').trim().toUpperCase()
+  return (
+    (f.length === 3 && !INDIAN_AIRPORTS.has(f)) ||
+    (t.length === 3 && !INDIAN_AIRPORTS.has(t))
+  )
+}
+
+export function isAllowedBoardingPassFlight(flightNumber, fromCode, toCode) {
+  const clean = (flightNumber || '').trim().toUpperCase().replace(/\s+/g, '')
+  const match = /^([A-Z0-9]{2})/.exec(clean)
+  const code = match ? match[1] : ''
+  if (!code) return false
+  if (ALLOWED_INTL_AIRLINE_CODES.has(code)) return true
+
+  if (isInternationalRoute(fromCode, toCode)) {
+    return false
+  }
+  return DOMESTIC_ONLY_AIRLINE_CODES.has(code)
 }
 
 function getAirlineCheckinInfo(flightNumber) {
@@ -105,13 +147,22 @@ export default function BoardingPassSection({
     const items = []
     for (const ev of travelEvents || []) {
       const outTs = parseDepartureTimestamp(ev.travel_date, ev.departure_time)
-      if (outTs !== null) {
+      if (
+        outTs !== null &&
+        isAllowedBoardingPassFlight(
+          ev.flight_number,
+          ev.travel_from,
+          ev.travel_to || ev.destination
+        )
+      ) {
         const hoursLeft = (outTs - nowMs) / (1000 * 60 * 60)
         const key = `${ev.id}-outbound`
+        const isIntl = isInternationalRoute(ev.travel_from, ev.travel_to || ev.destination)
         items.push({
           key,
           ev,
           leg: 'Outbound',
+          isInternational: isIntl,
           passenger_name: ev.passenger_name || 'Passenger',
           flight_number: ev.flight_number || '',
           pnr: ev.pnr || '',
@@ -126,19 +177,34 @@ export default function BoardingPassSection({
           hoursLeft,
           within48h: hoursLeft >= 0 && hoursLeft <= 48,
           ts: outTs,
-          stage: boardingStages[key] || (hoursLeft <= 48 ? 'Web Check-in Open' : 'Pending'),
+          stage:
+            boardingStages[key] ||
+            (hoursLeft <= 48 && !isIntl ? 'Web Check-in Open' : 'Pending'),
         })
       }
 
       if (ev.return_date) {
         const retTs = parseDepartureTimestamp(ev.return_date, ev.return_departure_time)
-        if (retTs !== null) {
+        const retFlightNo = ev.return_flight_number || ev.flight_number || ''
+        if (
+          retTs !== null &&
+          isAllowedBoardingPassFlight(
+            retFlightNo,
+            ev.return_from || ev.travel_to,
+            ev.return_to || ev.travel_from
+          )
+        ) {
           const hoursLeft = (retTs - nowMs) / (1000 * 60 * 60)
           const key = `${ev.id}-return`
+          const isIntl = isInternationalRoute(
+            ev.return_from || ev.travel_to,
+            ev.return_to || ev.travel_from
+          )
           items.push({
             key,
             ev,
             leg: 'Return',
+            isInternational: isIntl,
             passenger_name: ev.passenger_name || 'Passenger',
             flight_number: ev.return_flight_number || ev.flight_number || '',
             pnr: ev.pnr || '',
@@ -155,7 +221,9 @@ export default function BoardingPassSection({
             hoursLeft,
             within48h: hoursLeft >= 0 && hoursLeft <= 48,
             ts: retTs,
-            stage: boardingStages[key] || (hoursLeft <= 48 ? 'Web Check-in Open' : 'Pending'),
+            stage:
+              boardingStages[key] ||
+              (hoursLeft <= 48 && !isIntl ? 'Web Check-in Open' : 'Pending'),
           })
         }
       }
@@ -199,25 +267,14 @@ export default function BoardingPassSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to Dashboard</span>
-        </button>
-      </div>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-              <Ticket className="h-4.5 w-4.5" />
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="mb-4 flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+              <Ticket className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+              <h2 className="text-lg font-bold text-slate-900">
                 Boarding Pass Stages
               </h2>
             </div>
@@ -283,12 +340,6 @@ export default function BoardingPassSection({
                   className="flex flex-col gap-2 px-3.5 py-2.5 text-xs lg:flex-row lg:items-center lg:justify-between"
                 >
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                    {item.within48h && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                        <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
-                        {formatHoursRemaining(item.hoursLeft)}
-                      </span>
-                    )}
                     <span className="font-bold text-slate-900">
                       {item.passenger_name}
                     </span>
@@ -321,6 +372,21 @@ export default function BoardingPassSection({
                       {item.time ? ` • ${item.time}` : ''}
                       {item.arrival_time ? `–${item.arrival_time}` : ''}
                     </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center lg:w-40 lg:justify-end">
+                    {item.within48h && (
+                      item.isInternational ? (
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          International • {formatHoursRemaining(item.hoursLeft)}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                          <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
+                          {formatHoursRemaining(item.hoursLeft)}
+                        </span>
+                      )
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">

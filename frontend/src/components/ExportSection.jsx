@@ -124,18 +124,38 @@ function parseTravelDateMs(val) {
   return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime()
 }
 
-function getCustomerTravelHistory(rec, travelEvents = []) {
-  const pp = (rec.passport_number || '').trim().toUpperCase()
-  const fn = (rec.first_name || '').trim().toLowerCase()
-  const ln = (rec.last_name || '').trim().toLowerCase()
-  return (travelEvents || []).filter((ev) => {
-    const evPp = (ev.passport_number || '').trim().toUpperCase()
-    if (pp && evPp && pp === evPp) return true
-    const evName = (ev.passenger_name || '').toLowerCase()
-    if (fn && ln) return evName.includes(fn) && evName.includes(ln)
-    if (fn) return evName.includes(fn)
-    return false
+function _matchesCustomerInEvent(member, ev) {
+  if (!member || !ev) return false
+  if (member.id && ev.client_id && member.id === ev.client_id) return true
+  const pp = (member.passport_number || '').trim().toUpperCase()
+  const evPp = (ev.passport_number || '').trim().toUpperCase()
+  if (pp && evPp && pp === evPp) return true
+  const fn = (member.first_name || '').trim().toLowerCase()
+  const ln = (member.last_name || '').trim().toLowerCase()
+  if (!fn) return false
+  const namesToCheck = [
+    ev.passenger_name || '',
+    ev.client_name || '',
+    ...(Array.isArray(ev.passengers) ? ev.passengers : []),
+  ]
+  return namesToCheck.some((raw) => {
+    const lower = String(raw || '').toLowerCase()
+    return ln ? lower.includes(fn) && lower.includes(ln) : lower.includes(fn)
   })
+}
+
+function getCustomerTravelHistory(rec, travelEvents = [], allRecords = []) {
+  const familyMembers = [rec]
+  if (rec?.id && Array.isArray(allRecords)) {
+    for (const m of allRecords) {
+      if (m.id !== rec.id && m.familyHeadId === rec.id) {
+        familyMembers.push(m)
+      }
+    }
+  }
+  return (travelEvents || []).filter((ev) =>
+    familyMembers.some((member) => _matchesCustomerInEvent(member, ev))
+  )
 }
 
 function getCustomerVisaHistory(rec, visaRecords = []) {
@@ -341,14 +361,14 @@ function RecordCard({
             : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-          <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {!isChild && memberCount > 0 && (
               <button
                 type="button"
                 onClick={onToggleExpand}
-                className="flex h-5 w-5 items-center justify-center rounded border border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
                 title={isExpanded ? 'Collapse family members' : 'Expand family members'}
               >
                 {isExpanded ? (
@@ -363,11 +383,11 @@ function RecordCard({
             ) : (
               <FileText className="h-3.5 w-3.5 shrink-0 text-blue-600" />
             )}
-            <span className="text-xs font-bold text-slate-900">
+            <span className="truncate text-xs font-bold text-slate-900" title={`#${index + 1} ${fullName || 'Unnamed'}`}>
               #{index + 1} {fullName || 'Unnamed'}
             </span>
             {rec.company_name && (
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+              <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
                 {rec.company_name}
               </span>
             )}
@@ -451,7 +471,22 @@ function RecordCard({
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="font-bold text-blue-900">
               Travel History ({filteredTravelHistory.length}
-              {historySearch.trim() || historyDateStr ? ` of ${travelHistory.length}` : ''})
+              {historySearch.trim() || historyDateStr ? ` of ${travelHistory.length}` : ''}
+              {filteredTravelHistory.length > 0
+                ? ` • ${filteredTravelHistory.reduce(
+                    (sum, ev) =>
+                      sum +
+                      Math.max(
+                        1,
+                        Number(ev.passenger_count) ||
+                          (Array.isArray(ev.passengers) && ev.passengers.length > 0
+                            ? ev.passengers.length
+                            : 1)
+                      ),
+                    0
+                  )} Total Travelers`
+                : ''}
+              )
             </p>
 
             {travelHistory.length > 0 && (
@@ -551,6 +586,21 @@ function RecordCard({
                     className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-100 bg-white px-3 py-1.5"
                   >
                     <div className="flex flex-wrap items-center gap-2 text-[11px] leading-snug">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          ev.trip_type === 'return_only'
+                            ? 'bg-purple-50 text-purple-700'
+                            : hasReturn
+                              ? 'bg-blue-50 text-blue-700'
+                              : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {ev.trip_type === 'return_only'
+                          ? 'Return'
+                          : hasReturn
+                            ? 'Round Trip'
+                            : 'Onward'}
+                      </span>
                       {ev.issue_from && (
                         <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
                           {ev.issue_from}
@@ -585,6 +635,24 @@ function RecordCard({
                           ) : null}
                         </span>
                       )}
+                      {(() => {
+                        const paxList = Array.isArray(ev.passengers) && ev.passengers.length > 0
+                          ? ev.passengers
+                          : ev.passenger_name
+                            ? [ev.passenger_name]
+                            : []
+                        const paxTotal = Math.max(1, Number(ev.passenger_count) || paxList.length || 1)
+                        return (
+                          <span className="inline-flex flex-wrap items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            <span>Pax: {paxTotal}</span>
+                            {paxList.length > 0 && (
+                              <span className="font-normal text-emerald-700">
+                                ({paxList.join(', ')})
+                              </span>
+                            )}
+                          </span>
+                        )
+                      })()}
                     </div>
                     {onViewTravel && (
                       <button
@@ -1307,7 +1375,7 @@ export default function ExportSection({
           return (records || []).filter((r) => branchIds.has(r.id))
         })()
         return (
-          <div className="mt-5 space-y-3">
+          <div className="mt-5 max-h-[calc(100vh-290px)] space-y-3 overflow-y-auto pr-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
@@ -1336,7 +1404,7 @@ export default function ExportSection({
               familyRecords={viewingFamilyRecords}
               defaultShowDetails
               isExpanded
-              travelHistory={getCustomerTravelHistory(viewingRec, travelEvents)}
+              travelHistory={getCustomerTravelHistory(viewingRec, travelEvents, records)}
               visaHistory={getCustomerVisaHistory(viewingRec, visaRecords)}
               onViewTravel={onViewTravel}
               onViewVisa={onViewVisa}
@@ -1356,7 +1424,7 @@ export default function ExportSection({
         )
       })()}
 
-      {!viewingCustomerId && !hasRecords ? (
+      {viewingCustomerId ? null : !hasRecords ? (
         <div className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-10 text-center">
           <FileText className="mb-2.5 h-8 w-8 text-slate-300" />
           <p className="text-sm font-semibold text-slate-700">
@@ -1380,9 +1448,9 @@ export default function ExportSection({
           </p>
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white md:overflow-visible">
+        <div className="mt-4 max-h-[calc(100vh-290px)] overflow-auto rounded-lg border border-slate-200 bg-white">
           <table className="w-full min-w-[640px] table-fixed border-collapse text-left text-xs">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[#F7F8FA]">
               <tr className="border-b border-slate-200 bg-[#F7F8FA] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <th className="w-[32%] px-4 py-2.5">
                   <button
@@ -1401,12 +1469,12 @@ export default function ExportSection({
                   </button>
                 </th>
                 <th className="w-[20%] border-l border-slate-200 px-4 py-2.5">COMPANY NAME</th>
-                <th className="w-[22%] px-4 py-2.5">EMAIL</th>
-                <th className="w-[16%] px-4 py-2.5">PHONE</th>
-                <th className="w-[10%] px-4 py-2.5 text-right">ACTIONS</th>
+                <th className="w-[22%] border-l border-slate-200 px-4 py-2.5">EMAIL</th>
+                <th className="w-[16%] border-l border-slate-200 px-4 py-2.5">PHONE</th>
+                <th className="w-[10%] border-l border-slate-200 px-4 py-2.5 text-right">ACTIONS</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200">
               {(() => {
                 const flatRows = isFiltered
                   ? filteredRecords.map((rec) => ({
@@ -1506,16 +1574,20 @@ export default function ExportSection({
                             </span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {rec.company_name || '—'}
+                        <td className="border-l border-slate-200 px-4 py-3 text-slate-700">
+                          <span className="block truncate">{rec.company_name || '—'}</span>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {isSuperAdmin ? rec.email_address || '—' : maskEmail(rec.email_address)}
+                        <td className="border-l border-slate-200 px-4 py-3 text-slate-700">
+                          <span className="block truncate">
+                            {isSuperAdmin ? rec.email_address || '—' : maskEmail(rec.email_address)}
+                          </span>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {isSuperAdmin ? rec.phone_number || '—' : maskPhone(rec.phone_number)}
+                        <td className="border-l border-slate-200 px-4 py-3 text-slate-700">
+                          <span className="block truncate">
+                            {isSuperAdmin ? rec.phone_number || '—' : maskPhone(rec.phone_number)}
+                          </span>
                         </td>
-                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                        <td className="border-l border-slate-200 px-4 py-3" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end">
                             <button
                               type="button"
@@ -1572,7 +1644,7 @@ export default function ExportSection({
                               })()}
                               defaultShowDetails
                               isExpanded
-                              travelHistory={getCustomerTravelHistory(rec, travelEvents)}
+                              travelHistory={getCustomerTravelHistory(rec, travelEvents, records)}
                               visaHistory={getCustomerVisaHistory(rec, visaRecords)}
                               onViewTravel={onViewTravel}
                               onViewVisa={onViewVisa}

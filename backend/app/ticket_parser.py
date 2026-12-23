@@ -22,6 +22,7 @@ _NON_PNR_WORDS = {
     "DEPARTURE", "ARRIVAL", "PASSENGER", "SEAT", "DATE", "ZONE", "GATE",
     "STATUS", "CONFIRMED", "ECONOMY", "BUSINESS", "CLASS", "REFERENCE",
     "AIRLINE", "TICKET", "NUMBER", "BAGGAGE", "CHECKIN", "DETAILS",
+    "INDIA", "VALUE", "ADULT", "CHILD", "INFANT",
 }
 
 _NON_NAME_WORDS = {
@@ -199,7 +200,13 @@ def _normalize_time(raw: str) -> str:
 
 def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
     """Extract structured ticket fields from any airline/agency PDF or OCR ticket text."""
-    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    # Strip boilerplate Terms & Conditions / Baggage / Notices sections that contain sample flight numbers or dates
+    cleaned_raw = re.split(
+        r"(?im)^(?:Terms\s*&\s*Conditions|Rules\s+and\s+Regulations|Baggage\s+Information|Baggage\s+allowance|Passenger\s+notices|Dangerous\s+articles|Note\s*\n\s*1\.\s*Goods\s+and\s+Services\s+Tax)\b",
+        raw_text,
+        maxsplit=1,
+    )[0]
+    lines = [ln.strip() for ln in cleaned_raw.splitlines() if ln.strip()]
     joined = "\n".join(lines)
     up_joined = joined.upper()
 
@@ -222,8 +229,17 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
         if passenger_name:
             passengers.append(passenger_name)
 
-    for ln in lines:
-        cleaned_ln = re.split(r"\s*(?:\||(?:ADULT|CHILD|INFANT)\b)", ln, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    for idx_ln, ln in enumerate(lines):
+        # Handle Alhind split-line names like "MR .SHANMUGAM" + "KUTTIAPPAN (ADT)"
+        combined_ln = ln
+        if (
+            idx_ln + 1 < len(lines)
+            and re.match(r"^(?:MR|MRS|MS|MISS|MSTR|DR)\s*\.?\s*[A-Z]", ln, flags=re.IGNORECASE)
+            and re.search(r"\((?:ADT|CHD|INF)\)\s*$", lines[idx_ln + 1], flags=re.IGNORECASE)
+            and not re.match(r"^(?:MR|MRS|MS|MISS|MSTR|DR)\b", lines[idx_ln + 1], flags=re.IGNORECASE)
+        ):
+            combined_ln = f"{ln} {lines[idx_ln + 1]}"
+        cleaned_ln = re.split(r"\s*(?:\||\(?(?:ADULT|CHILD|INFANT|ADT|CHD|INF)\)?\b)", combined_ln, maxsplit=1, flags=re.IGNORECASE)[0].strip()
         up_ln = cleaned_ln.upper()
         if not up_ln or any(w in up_ln for w in _NON_NAME_WORDS):
             continue
@@ -238,13 +254,28 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
             )
         else:
             m_start_title = re.match(
-                r"^(?:\d+\.\s*)?(MR|MRS|MS|MISS|MSTR|DR)\.?\s+([A-Z][A-Z\s]{2,40})$",
+                r"^(?:\d+\.\s*)?(MR|MRS|MS|MISS|MSTR|DR)\s*\.?\s+([A-Z][A-Z\s]{2,40})$",
                 up_ln,
             )
+            if not m_start_title:
+                m_start_title = re.match(
+                    r"^(?:\d+\.\s*)?(MR|MRS|MS|MISS|MSTR|DR)\s*\.\s*([A-Z][A-Z\s]{2,40})$",
+                    up_ln,
+                )
             if m_start_title:
                 found_name = f"{m_start_title.group(1).title()} {m_start_title.group(2).strip().title()}"
         if found_name and found_name not in passengers:
             passengers.append(found_name)
+
+    # Deduplicate shorter prefix names when a fuller name exists (e.g. "Mr Karthikeya" vs "Mr Karthikeya Guruswamy")
+    if len(passengers) > 1:
+        deduped_pax: List[str] = []
+        for p in passengers:
+            p_low = p.lower()
+            if any(other.lower() != p_low and other.lower().startswith(p_low + " ") for other in passengers):
+                continue
+            deduped_pax.append(p)
+        passengers = deduped_pax
 
     if not passenger_name and passengers:
         passenger_name = passengers[0]
@@ -258,6 +289,7 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
         "AIRPORT", "TERMINAL", "CLOSES", "BOARDING", "DEPARTURE", "ARRIVAL",
         "COMPLETE", "CONFIRMED", "PAYMENT", "STATUS", "ITINERARY", "REFUND",
         "CHANGES", "CANCEL", "ALLOWED", "BAGGAGE", "ALLOWANCE", "CLICK",
+        "ABILITY", "TRAVEL", "SOLE", "ADVISED", "RECHECK", "CARRIER", "DISCRETION",
     }
     all_routes: List[tuple[str, str]] = []
     for m_f, m_t in zip(
@@ -285,6 +317,20 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
             if c1 != c2 and c1 not in {"HRS", "UTC", "INR", "USD", "PNR", "TAX", "FEE", "ALL", "THE", "AND", "FOR"} and c2 not in {"HRS", "UTC", "INR", "USD", "PNR", "TAX", "FEE", "ALL", "THE", "AND", "FOR"}:
                 all_routes.append((c1, c2))
 
+    # Next priority: sequential City (IATA) or standalone IATA airport codes (e.g. Dubai (DXB) ... Doha (DOH) ... Jakarta (CGK))
+    if not all_routes:
+        iata_seq: List[str] = []
+        for ln in lines:
+            m_paren = re.search(r"\(([A-Z]{3})\)", ln)
+            m_solo = re.fullmatch(r"([A-Z]{3})", ln.strip())
+            code = m_paren.group(1) if m_paren else (m_solo.group(1) if m_solo else "")
+            if code and code not in {"HRS", "UTC", "INR", "USD", "PNR", "TAX", "FEE", "ALL", "THE", "AND", "FOR", "ADT", "CHD", "INF", "GST", "CRS", "GDS"}:
+                if not iata_seq or iata_seq[-1] != code:
+                    iata_seq.append(code)
+        for idx_i in range(0, len(iata_seq) - 1, 2):
+            if iata_seq[idx_i] != iata_seq[idx_i + 1]:
+                all_routes.append((iata_seq[idx_i], iata_seq[idx_i + 1]))
+
     if not all_routes:
         for m_r in re.finditer(
             r"\b([A-Z][A-Z ]{1,20})(?:\s*\([^)]+\))?[ \t]+(?:TO|→|->)[ \t]+([A-Z][A-Z ]{1,20})(?:\s*\([^)]+\))?\b",
@@ -304,7 +350,7 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
         f"{travel_from} → {travel_to}" if travel_from and travel_to else travel_to or travel_from
     )
 
-    # Split outbound vs return/inbound section early so dates, routes & times stay strictly separated
+    # Split outbound vs return/inbound section early ONLY if both sections have dates/times
     m_inbound = re.search(
         r"(?im)^(?:INBOUND|RETURNING|RETURN(?:\s*FLIGHT|\s*LEG)?)\b([\s\S]+)$",
         joined,
@@ -315,6 +361,11 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
             joined,
             flags=re.IGNORECASE,
         )
+    if m_inbound:
+        cand_out = joined[: m_inbound.start()]
+        cand_inb = m_inbound.group(1)
+        if not _extract_all_dates(cand_out, skip_non_travel=True) or not _extract_all_dates(cand_inb, skip_non_travel=True):
+            m_inbound = None
     outbound_text = joined[: m_inbound.start()] if m_inbound else joined
     outbound_lines = [ln.strip() for ln in outbound_text.splitlines() if ln.strip()]
     outbound_up = outbound_text.upper()
@@ -384,15 +435,23 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
                 if flight:
                     break
     if not flight:
-        # Fallback: common 2-char airline code + space + 2-4 digits (e.g. 6E 881, TR 578, EK 543)
-        m_iata = re.search(r"\b((?:6E|TR|AI|IX|SG|UK|QP|EK|EY|QR|SQ|TG|MH|FZ|G9|WY|GF|UL)\s?\d{2,4})\b", up_joined)
+        # Fallback: common 2-char airline code + optional space/hyphen + 2-4 digits (e.g. 6E 881, EK-545, QR - 1015)
+        m_iata = re.search(r"\b((?:6E|TR|AI|IX|SG|UK|QP|EK|EY|QR|SQ|TG|MH|FZ|G9|WY|GF|UL)[\s\-]{0,3}\d{2,4})\b", up_joined)
         if m_iata:
-            raw_f = m_iata.group(1).replace(" ", "")
+            raw_f = re.sub(r"[\s\-]+", "", m_iata.group(1))
             flight = f"{raw_f[:2]} {raw_f[2:]}"
 
-    # 5. PNR / Booking Reference
+    # 5. PNR / Booking Reference (prefer explicit Airline PNR if both Booking Ref and Airline PNR exist)
     pnr = ""
-    for i, ln in enumerate(lines):
+    m_airline_pnr = re.search(
+        r"\bAIRLINE\s*PNR\b[\s:\-#]+([A-Z0-9]{5,8})\b",
+        joined,
+        flags=re.IGNORECASE,
+    )
+    if m_airline_pnr and m_airline_pnr.group(1).upper() not in _NON_PNR_WORDS:
+        pnr = m_airline_pnr.group(1).upper()
+    if not pnr:
+      for i, ln in enumerate(lines):
         if re.search(r"\b(?:PNR|BOOKING\s*REF(?:ERENCE)?|RECORD\s*LOCATOR|CONFIRMATION\s*(?:NO|CODE))\b", ln, flags=re.IGNORECASE):
             m_same = re.search(
                 r"\b(?:PNR|BOOKING\s*REF(?:ERENCE)?|RECORD\s*LOCATOR|CONFIRMATION\s*(?:NO|CODE))\b[\s:\-#]+([A-Z0-9]{5,8})\b",
@@ -402,7 +461,10 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
             if m_same and m_same.group(1).upper() not in _NON_PNR_WORDS:
                 pnr = m_same.group(1).upper()
                 break
-            for j in range(i + 1, min(i + 8, len(lines))):
+            for offset in (1, -1, 2, -2, 3, 4, 5, 6):
+                j = i + offset
+                if j < 0 or j >= len(lines):
+                    continue
                 cand = lines[j].strip().upper()
                 if re.fullmatch(r"[A-Z0-9]{5,8}", cand) and cand not in _NON_PNR_WORDS:
                     pnr = cand
@@ -411,7 +473,9 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
                 break
 
     def _is_non_flight_time_line(ln: str) -> bool:
-        up = ln.upper()
+        up = ln.upper().strip()
+        if re.search(r"^\d{1,2}/\d{1,2}/\d{2,4},\s*\d{1,2}:\d{2}\s*(?:AM|PM)\b", up):
+            return True
         return any(
             kw in up
             for kw in (
@@ -425,6 +489,7 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
                 "PRINTED",
                 "UTC",
                 "ISSUED",
+                "ABOUT:BLANK",
             )
         )
 
@@ -470,7 +535,7 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
                 if arrival_time:
                     break
 
-    if not departure_time or not arrival_time:
+    if not departure_time or not arrival_time or arrival_time == departure_time:
         m_pair = re.search(
             r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\s*(?:-|→|->|TO)\s*(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\b",
             outbound_up,
@@ -478,19 +543,18 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
         if m_pair:
             if not departure_time:
                 departure_time = _normalize_time(m_pair.group(1))
-            if not arrival_time:
+            if not arrival_time or arrival_time == departure_time:
                 arrival_time = _normalize_time(m_pair.group(2))
         else:
-            # Fallback: if there are at least two HH:MM times in the outbound leg (excluding check-in/boarding/booking)
             all_times = [
                 _normalize_time(m.group(1))
                 for ln in outbound_lines
                 if not _is_non_flight_time_line(ln)
-                for m in re.finditer(r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\b", ln, flags=re.IGNORECASE)
+                for m in re.finditer(r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM|HRS))?)\b", ln, flags=re.IGNORECASE)
             ]
             if not departure_time and len(all_times) >= 1:
                 departure_time = all_times[0]
-            if not arrival_time and len(all_times) >= 2:
+            if (not arrival_time or arrival_time == departure_time) and len(all_times) >= 2:
                 arrival_time = all_times[1]
 
     # 7. Seat & Issue From (Airline / Agency)
@@ -500,17 +564,19 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
         seat = m_seat.group(1).upper()
 
     issue_from = ""
-    if "INDIGO" in up_joined or flight.startswith("6E"):
-        issue_from = "IndiGo"
-    elif "AERTICKET" in up_joined:
+    if "AERTICKET" in up_joined or ("OFLT" in up_joined and "GDS PNR" in up_joined):
         issue_from = "Aerticket"
-    elif "ALHIND" in up_joined:
+    elif "ALHIND" in up_joined or ("YOUR E-RECEIPT" in up_joined and "CRS PNR" in up_joined):
         issue_from = "Alhind"
-    elif "TBO" in up_joined or "TEK TRAVELS" in up_joined:
+    elif "TBO" in up_joined or "TEK TRAVELS" in up_joined or ("OPERATING CARRIER: NOTSET" in up_joined and "FREQUENT FLYER NO." in up_joined):
         issue_from = "TBO"
+    elif "INDIGO" in up_joined or flight.startswith("6E"):
+        issue_from = "IndiGo"
     elif "SCOOT" in up_joined or flight.startswith("TR"):
         issue_from = "Scoot"
-    if (portal_hint or "").strip():
+    elif "AIR INDIA" in up_joined or flight.startswith("AI"):
+        issue_from = "Air India"
+    if not issue_from and (portal_hint or "").strip():
         issue_from = portal_hint.strip()
 
     # 8. Return / Round-Trip Leg Details (accurate date, times & destination matching)
@@ -520,18 +586,20 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
     return_departure_time = ""
     return_arrival_time = ""
 
-    all_flights = re.findall(
-        r"\b(?:FLIGHT(?:\s*NO\.?|\s*NUMBER)?\b[\s:]+)?((?:6E|TR|AI|IX|SG|UK|QP|EK|EY|QR|SQ|TG|MH|FZ|G9|WY|GF|UL)\s?\d{2,4})\b",
-        up_joined,
-    )
+    _FLT_PAT = r"\b(?:FLIGHT(?:\s*NO\.?|\s*NUMBER)?\b[\s:]+)?((?:6E|TR|AI|IX|SG|UK|QP|EK|EY|QR|SQ|TG|MH|FZ|G9|WY|GF|UL)[\s\-]{0,3}\d{2,4})\b"
+    all_flights = re.findall(_FLT_PAT, up_joined)
     normalized_flights = []
     for f in all_flights:
-        nf = re.sub(r"\s+", " ", f).strip()
-        if " " not in nf and len(nf) >= 4:
-            nf = f"{nf[:2]} {nf[2:]}"
+        raw_nf = re.sub(r"[\s\-]+", "", f).strip()
+        nf = f"{raw_nf[:2]} {raw_nf[2:]}" if len(raw_nf) >= 4 else raw_nf
         if nf not in normalized_flights:
             normalized_flights.append(nf)
-    if len(normalized_flights) >= 2:
+    if m_inbound:
+        inb_flts = re.findall(_FLT_PAT, m_inbound.group(1).upper())
+        if inb_flts:
+            raw_rf = re.sub(r"[\s\-]+", "", inb_flts[0]).strip()
+            return_flight = f"{raw_rf[:2]} {raw_rf[2:]}" if len(raw_rf) >= 4 else raw_rf
+    if not return_flight and len(normalized_flights) >= 2:
         return_flight = normalized_flights[1]
 
     # Check if there's an Inbound / Returning / Return section for exact date, times & route
@@ -559,27 +627,30 @@ def parse_ticket_text(raw_text: str, portal_hint: str = "") -> Dict[str, str]:
                 _normalize_time(m.group(1))
                 for ln in inb_text.splitlines()
                 if not _is_non_flight_time_line(ln)
-                for m in re.finditer(r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\b", ln, flags=re.IGNORECASE)
+                for m in re.finditer(r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM|HRS))?)\b", ln, flags=re.IGNORECASE)
             ]
             if not return_departure_time and len(inb_times) >= 1:
                 return_departure_time = inb_times[0]
             if not return_arrival_time and len(inb_times) >= 2:
                 return_arrival_time = inb_times[1]
     else:
-        # No explicit Inbound/Return header: match 2nd route & 3rd/4th times if multi-leg
-        if len(all_routes) >= 2:
-            return_from, return_to = all_routes[1]
-        all_times_no_boarding = [
-            _normalize_time(m.group(1))
-            for ln in lines
-            if not _is_non_flight_time_line(ln)
-            for m in re.finditer(r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\b", ln, flags=re.IGNORECASE)
-        ]
-        if len(all_times_no_boarding) >= 4:
-            return_departure_time = all_times_no_boarding[2]
-            return_arrival_time = all_times_no_boarding[3]
-        elif len(all_times_no_boarding) == 3 and (return_date or return_flight):
-            return_departure_time = all_times_no_boarding[2]
+        # No explicit Inbound/Return header: only treat as round trip if there is a real return signal
+        # (distinct return route, return date, or second distinct flight number), not duplicated passenger pages
+        has_distinct_return_route = any(r != (travel_from, travel_to) for r in all_routes[1:])
+        if return_date or return_flight or has_distinct_return_route:
+            if len(all_routes) >= 2:
+                return_from, return_to = all_routes[1]
+            all_times_no_boarding = [
+                _normalize_time(m.group(1))
+                for ln in lines
+                if not _is_non_flight_time_line(ln)
+                for m in re.finditer(r"\b(\d{1,2}:\d{2}(?:\s*(?:AM|PM|HRS))?)\b", ln, flags=re.IGNORECASE)
+            ]
+            if len(all_times_no_boarding) >= 4:
+                return_departure_time = all_times_no_boarding[2]
+                return_arrival_time = all_times_no_boarding[3]
+            elif len(all_times_no_boarding) == 3 and (return_date or return_flight):
+                return_departure_time = all_times_no_boarding[2]
 
     is_round_trip = bool(return_date or return_flight or return_departure_time)
     if is_round_trip and travel_from and travel_to and travel_from != travel_to:

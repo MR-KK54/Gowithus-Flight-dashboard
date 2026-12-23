@@ -24,12 +24,31 @@ export default function FlightReportSection({
   const [isChecking, setIsChecking] = useState(false)
   const [filterMode, setFilterMode] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
+  const [sortBy, setSortBy] = useState('date_desc')
+
+  const parseDateSortKey = (dStr, tStr = '') => {
+    const parts = String(dStr || '').trim().split('/')
+    if (parts.length !== 3) return ''
+    const iso = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`
+    return `${iso} ${String(tStr || '00:00').trim()}`
+  }
+
+  const isCurrentOrFutureDate = (dStr) => {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(dStr || '').trim())
+    if (!m) return true
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
+    const dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+    return dt >= todayStart
+  }
 
   const expandedFlights = useMemo(() => {
     const rows = []
     for (const ev of travelEvents || []) {
-      rows.push(ev)
-      if (ev.return_date || ev.return_flight_number) {
+      if (isCurrentOrFutureDate(ev.travel_date)) {
+        rows.push(ev)
+      }
+      if ((ev.return_date || ev.return_flight_number) && isCurrentOrFutureDate(ev.return_date || ev.travel_date)) {
         rows.push({
           ...ev,
           id: `${ev.id}-return`,
@@ -96,7 +115,12 @@ export default function FlightReportSection({
       const live = liveMap[ev.id]
       if (!live) continue
       if (live.changed) changed += 1
-      else if (live.configured && live.status !== 'not_found' && live.status !== 'error') {
+      else if (
+        live.configured &&
+        live.status !== 'not_found' &&
+        live.status !== 'error' &&
+        live.status !== 'past_flight'
+      ) {
         correct += 1
       }
     }
@@ -105,7 +129,7 @@ export default function FlightReportSection({
 
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return expandedFlights.filter((ev) => {
+    const list = expandedFlights.filter((ev) => {
       const live = liveMap[ev.id]
       if (filterMode === 'CHANGED' && !live?.changed) return false
       if (
@@ -129,7 +153,33 @@ export default function FlightReportSection({
         .toLowerCase()
         .includes(q)
     })
-  }, [expandedFlights, liveMap, filterMode, searchQuery])
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'date_asc') {
+        return parseDateSortKey(a.travel_date, a.departure_time).localeCompare(
+          parseDateSortKey(b.travel_date, b.departure_time)
+        )
+      }
+      if (sortBy === 'name_asc') {
+        return (a.passenger_name || '').localeCompare(b.passenger_name || '')
+      }
+      if (sortBy === 'name_desc') {
+        return (b.passenger_name || '').localeCompare(a.passenger_name || '')
+      }
+      if (sortBy === 'flight_asc') {
+        return (a.flight_number || '').localeCompare(b.flight_number || '')
+      }
+      if (sortBy === 'status_changed') {
+        const aChg = liveMap[a.id]?.changed ? 1 : 0
+        const bChg = liveMap[b.id]?.changed ? 1 : 0
+        if (aChg !== bChg) return bChg - aChg
+      }
+      // Default: Newest Date first (date_desc)
+      return parseDateSortKey(b.travel_date, b.departure_time).localeCompare(
+        parseDateSortKey(a.travel_date, a.departure_time)
+      )
+    })
+  }, [expandedFlights, liveMap, filterMode, searchQuery, sortBy])
 
   const handleOpenNewWindow = () => {
     const win = window.open('', '_blank', 'width=1100,height=750')
@@ -200,115 +250,124 @@ export default function FlightReportSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to Dashboard</span>
-        </button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={isChecking}
-            onClick={() => runLiveCheck(expandedFlights)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
-          >
-            {isChecking ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            <span>{isChecking ? 'Checking...' : 'Refresh Live Check'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleOpenNewWindow}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>Open in New Window</span>
-          </button>
-        </div>
-      </div>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-              <FileText className="h-4.5 w-4.5" />
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="mb-4 flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+              <FileText className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+              <h2 className="text-lg font-bold text-slate-900">
                 Flight Comparison &amp; Difference Report
               </h2>
-              <p className="text-xs text-slate-500">
-                Detailed live Google comparison of flight numbers, PNRs, routes, dates, and timings
-              </p>
             </div>
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search passenger, flight, PNR..."
-              className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-8 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isChecking}
+              onClick={() => runLiveCheck(expandedFlights)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+            >
+              {isChecking ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{isChecking ? 'Checking...' : 'Refresh Live Check'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenNewWindow}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Open in New Window</span>
+            </button>
           </div>
         </div>
 
-        {/* Summary Filter Cards */}
-        <div className="mb-4 grid grid-cols-3 gap-2.5">
+        <div className="mb-4 flex w-full flex-wrap items-center justify-end gap-2">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              aria-label="Sort flight report"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="date_desc">Sort: Newest Date</option>
+              <option value="date_asc">Sort: Oldest Date</option>
+              <option value="name_asc">Sort: Passenger (A–Z)</option>
+              <option value="name_desc">Sort: Passenger (Z–A)</option>
+              <option value="flight_asc">Sort: Flight No (A–Z)</option>
+              <option value="status_changed">Sort: Changed First</option>
+            </select>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search passenger, flight, PNR..."
+                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-8 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+        {/* Compact Summary Filter Pills */}
+        <div className="mb-4 flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => setFilterMode('ALL')}
-            className={`rounded-xl border p-3 text-left transition ${
+            className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
               filterMode === 'ALL'
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                ? 'border-[#2474E5] bg-[#2474E5] text-white shadow-xs'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50/40'
             }`}
           >
-            <div className="text-lg font-bold">{counts.total}</div>
-            <div className="text-[11px] font-semibold">All Flights</div>
+            <span>All Flights</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                filterMode === 'ALL'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              {counts.total}
+            </span>
           </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode(filterMode === 'CORRECT' ? 'ALL' : 'CORRECT')}
-            className={`rounded-xl border p-3 text-left transition ${
-              filterMode === 'CORRECT'
-                ? 'border-emerald-600 bg-emerald-600 text-white'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-            }`}
-          >
-            <div className="text-lg font-bold">{counts.correct}</div>
-            <div className="text-[11px] font-semibold">Correct (On Time)</div>
-          </button>
+
           <button
             type="button"
             onClick={() => setFilterMode(filterMode === 'CHANGED' ? 'ALL' : 'CHANGED')}
-            className={`rounded-xl border p-3 text-left transition ${
+            className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
               filterMode === 'CHANGED'
-                ? 'border-red-600 bg-red-600 text-white'
-                : 'border-red-200 bg-red-50 text-red-900 hover:bg-red-100'
+                ? 'border-rose-600 bg-rose-600 text-white shadow-xs'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:bg-rose-50/40'
             }`}
           >
-            <div className="text-lg font-bold">{counts.changed}</div>
-            <div className="text-[11px] font-semibold">Date / Time Changed</div>
+            <span>Date / Time Changed</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                filterMode === 'CHANGED'
+                  ? 'bg-white/20 text-white'
+                  : counts.changed > 0
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {counts.changed}
+            </span>
           </button>
         </div>
 
@@ -461,9 +520,18 @@ export default function FlightReportSection({
                               </span>
                             )
                           }
+                          const fallbackLabel = isChecking
+                            ? 'Checking...'
+                            : !live?.message ||
+                                live.message === 'No live schedule returned yet for this flight.'
+                              ? 'Awaiting live check'
+                              : live.message
                           return (
-                            <span className="text-[11px] text-slate-500">
-                              {isChecking ? 'Checking...' : live?.message || 'Pending'}
+                            <span
+                              title={live?.message || ''}
+                              className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-500"
+                            >
+                              {fallbackLabel}
                             </span>
                           )
                         })()}
@@ -473,7 +541,7 @@ export default function FlightReportSection({
                           href={googleUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-600"
                         >
                           <span>Google</span>
                           <ExternalLink className="h-3 w-3" />

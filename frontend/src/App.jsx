@@ -21,16 +21,24 @@ import {
   LogOut,
   Menu,
   Pencil,
+  Plane,
   Plus,
   Search,
+  Settings,
+  ShieldCheck,
   Ticket,
+  Trash2,
   UploadCloud,
   User,
+  Users,
   X,
   XCircle,
 } from 'lucide-react'
 import BirthdayDetailsSection from './components/BirthdayDetailsSection'
-import BoardingPassSection from './components/BoardingPassSection'
+import BoardingPassSection, {
+  isAllowedBoardingPassFlight,
+  isInternationalRoute,
+} from './components/BoardingPassSection'
 import DashboardSection from './components/DashboardSection'
 import ExpiringDetailsSection from './components/ExpiringDetailsSection'
 import ExportSection, { formatMainDetailsAsText } from './components/ExportSection'
@@ -44,23 +52,40 @@ import TravelCalendarSection from './components/TravelCalendarSection'
 import VisaSection from './components/VisaSection'
 import VisaStageDetailsSection from './components/VisaStageDetailsSection'
 import {
+  ALL_MODULE_IDS,
+  APP_MODULES,
   apiFetch,
   checkDatabaseHealth,
   clearAllPassportRecords,
   createTeamUser,
+  deleteHotelEvent,
   deletePassportRecord,
+  deleteTeamUser,
+  deleteTourEvent,
   deleteTravelEvent,
   deleteVisaRecord,
+  fetchAppSetting,
+  fetchHotelEvents,
   fetchPassportRecordMedia,
   fetchPassportRecords,
+  fetchTeamUsers,
+  fetchTourEvents,
   fetchTravelEvents,
   fetchVisaRecords,
   isSupabaseConfigured,
+  scheduleDailyFlightSlotChecks,
+  sendPasswordChangeOtp,
   supabase,
   updatePassportRecord,
+  updateTeamUserDetails,
+  upsertAppSetting,
+  upsertHotelEvent,
   upsertPassportRecord,
+  upsertTeamUser,
+  upsertTourEvent,
   upsertTravelEvent,
   upsertVisaRecord,
+  verifyPasswordChangeOtp,
 } from './lib/supabase'
 
 const ACCEPT_ATTR =
@@ -229,6 +254,7 @@ function checkFamilyMatch(fields, head) {
 const STORAGE_KEY = 'gowithus_stored_passports'
 const TRAVEL_STORAGE_KEY = 'gowithus_travel_events'
 const ACK_FLIGHT_ALERTS_KEY = 'gowithus_ack_flight_alerts'
+const SENT_FLIGHT_ALERTS_KEY = 'gowithus_sent_flight_alerts'
 const VISA_STORAGE_KEY = 'gowithus_visa_records'
 const COMPANY_PROFILE_KEY = 'gowithus_company_profile'
 const DEFAULT_COMPANY_PROFILE = {
@@ -241,7 +267,6 @@ const SUPER_ADMIN_EMAILS = ['info@gowithus.in']
 
 const SEARCH_SCOPES = [
   { id: 'customers', label: 'Customers', tab: 'customers' },
-  { id: 'new_customer', label: 'New Customer', tab: 'new_customer' },
   { id: 'plan', label: 'Air Ticket', tab: 'plan' },
   { id: 'tour_calendar', label: 'Tour Calendar', tab: 'tour_calendar' },
   { id: 'hotel', label: 'Hotel', tab: 'hotel' },
@@ -323,10 +348,118 @@ const VALID_TABS = new Set([
   'flight_report',
 ])
 
-function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '' }) {
+const TAB_TO_MODULE = {
+  dashboard: 'dashboard',
+  customers: 'customers',
+  new_customer: 'customers',
+  upload: 'customers',
+  expiring: 'customers',
+  birthdays: 'customers',
+  travel: 'travel',
+  plan: 'travel',
+  boarding_pass: 'boarding_pass',
+  tour_calendar: 'tour_calendar',
+  hotel: 'hotel',
+  visa: 'visa',
+  visa_stage: 'visa',
+  flight_report: 'flight_report',
+}
+
+function getModuleLabel(moduleId) {
+  return APP_MODULES.find((m) => m.id === moduleId)?.label || moduleId
+}
+
+function PassportDashboard({
+  userId,
+  userEmail = '',
+  userName = '',
+  userRole = '',
+  userModules = null,
+}) {
+  const normalizedUserEmail = (userEmail || '').trim().toLowerCase()
+  const [teamUsers, setTeamUsers] = useState([])
+  const [teamUsersSynced, setTeamUsersSynced] = useState(null)
+  const [isLoadingUsers, setIsLoadingUsers] = useState(false)
+  const [editingUserEmail, setEditingUserEmail] = useState('')
+  const [editUserDraft, setEditUserDraft] = useState(null)
+  const [isSavingUserEdit, setIsSavingUserEdit] = useState(false)
+  const [userEditFeedback, setUserEditFeedback] = useState(null)
+  const [approvingUserEmail, setApprovingUserEmail] = useState('')
+  const [deletingUserEmail, setDeletingUserEmail] = useState('')
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('')
+  const [isDeletingUser, setIsDeletingUser] = useState(false)
+
+  const currentDirectoryUser = teamUsers.find((u) => u.email === normalizedUserEmail) || null
+  const displayUserName =
+    (currentDirectoryUser?.full_name || '').trim() ||
+    `${currentDirectoryUser?.given_name || ''} ${currentDirectoryUser?.surname || ''}`.trim() ||
+    userName ||
+    (userEmail ? userEmail.split('@')[0] : 'User')
   const isSuperAdmin =
-    SUPER_ADMIN_EMAILS.includes((userEmail || '').trim().toLowerCase()) ||
-    userRole === 'super_admin'
+    SUPER_ADMIN_EMAILS.includes(normalizedUserEmail) ||
+    currentDirectoryUser?.role === 'super_admin' ||
+    (!currentDirectoryUser && userRole === 'super_admin')
+  const allowedModules = isSuperAdmin
+    ? ALL_MODULE_IDS
+    : Array.isArray(currentDirectoryUser?.modules)
+      ? currentDirectoryUser.modules
+      : Array.isArray(userModules)
+        ? userModules.filter((id) => ALL_MODULE_IDS.includes(id))
+        : ALL_MODULE_IDS
+  const canAccessModule = (moduleId) => isSuperAdmin || allowedModules.includes(moduleId)
+  const canAccessTab = (tabId) => canAccessModule(TAB_TO_MODULE[tabId] || tabId)
+
+  const loadTeamUsers = useCallback(async () => {
+    setIsLoadingUsers(true)
+    try {
+      const { users, synced } = await fetchTeamUsers()
+      setTeamUsersSynced(synced)
+      const list = Array.isArray(users) ? [...users] : []
+      if (normalizedUserEmail && !list.some((u) => u.email === normalizedUserEmail)) {
+        const nameParts = (userName || '').trim().split(/\s+/)
+        const selfEntry = {
+          email: normalizedUserEmail,
+          given_name: nameParts[0] || '',
+          surname: nameParts.slice(1).join(' ') || '',
+          full_name: (userName || normalizedUserEmail).trim(),
+          contact_no: '',
+          role:
+            SUPER_ADMIN_EMAILS.includes(normalizedUserEmail) || userRole === 'super_admin'
+              ? 'super_admin'
+              : 'staff',
+          modules:
+            SUPER_ADMIN_EMAILS.includes(normalizedUserEmail) || userRole === 'super_admin'
+              ? [...ALL_MODULE_IDS]
+              : Array.isArray(userModules)
+                ? userModules.filter((id) => ALL_MODULE_IDS.includes(id))
+                : [...ALL_MODULE_IDS],
+        }
+        list.unshift(selfEntry)
+        upsertTeamUser(selfEntry).catch(() => {})
+      }
+      for (const adminEmail of SUPER_ADMIN_EMAILS) {
+        const normAdmin = adminEmail.trim().toLowerCase()
+        if (normAdmin && !list.some((u) => u.email === normAdmin)) {
+          list.push({
+            email: normAdmin,
+            given_name: 'Admin',
+            surname: '',
+            full_name: normAdmin,
+            contact_no: '',
+            role: 'super_admin',
+            modules: [...ALL_MODULE_IDS],
+          })
+        }
+      }
+      setTeamUsers(list)
+    } finally {
+      setIsLoadingUsers(false)
+    }
+  }, [normalizedUserEmail, userName, userRole, userModules])
+
+  useEffect(() => {
+    loadTeamUsers()
+  }, [loadTeamUsers])
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const hashTab = window.location.hash.replace(/^#\/?/, '').trim()
@@ -338,6 +471,13 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     }
     return 'dashboard'
   })
+
+  useEffect(() => {
+    if (!canAccessTab(activeTab) && allowedModules.length > 0) {
+      setActiveTab(allowedModules[0])
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, isSuperAdmin, allowedModules.join(',')])
 
   useEffect(() => {
     try {
@@ -365,7 +505,89 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     }
   })
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState('account') // 'account' | 'export' | 'other'
+  const [userSettingsPrefs, setUserSettingsPrefs] = useState(() =>
+    readUserStorage(userId, 'gowithus_user_prefs_v1', {
+      defaultTab: 'dashboard',
+      autoLiveFlightCheck: true,
+      showFlightNotifications: true,
+      compactView: false,
+    })
+  )
+  const [selfEditDraft, setSelfEditDraft] = useState({
+    email: '',
+    given_name: '',
+    surname: '',
+    contact_no: '',
+  })
+  const [isSavingSelfEdit, setIsSavingSelfEdit] = useState(false)
+  const [selfEditFeedback, setSelfEditFeedback] = useState(null)
+  const [otpSent, setOtpSent] = useState(false)
+  const [otpCode, setOtpCode] = useState('')
+  const [otpNewPassword, setOtpNewPassword] = useState('')
+  const [otpConfirmPassword, setOtpConfirmPassword] = useState('')
+  const [isSendingOtp, setIsSendingOtp] = useState(false)
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false)
+  const [otpFeedback, setOtpFeedback] = useState(null)
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false)
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+  )
+  const sentSiteNotifsRef = useRef(
+    new Set(readUserStorage(userId, 'gowithus_sent_site_notifs_v1', []))
+  )
+  const [notificationTab, setNotificationTab] = useState('alerts') // 'alerts' | 'notify'
+  const [dismissedNotifIds, setDismissedNotifIds] = useState(() =>
+    readUserStorage(userId, 'gowithus_dismissed_notifs_v1', [])
+  )
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        getUserStorageKey(userId, 'gowithus_dismissed_notifs_v1'),
+        JSON.stringify(dismissedNotifIds)
+      )
+    } catch {}
+  }, [userId, dismissedNotifIds])
+  const [readNotifIds, setReadNotifIds] = useState([])
+  const notifReceivedRef = useRef(readUserStorage(userId, 'gowithus_notif_received_v1', {}))
+  const getNotifReceivedAt = (id) => {
+    const map = notifReceivedRef.current || {}
+    if (map[id]) return map[id]
+    const now = new Date()
+    const dd = String(now.getDate()).padStart(2, '0')
+    const mm = String(now.getMonth() + 1).padStart(2, '0')
+    const yyyy = now.getFullYear()
+    const tm = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+    const stamp = `${dd}/${mm}/${yyyy} • ${tm}`
+    map[id] = stamp
+    notifReceivedRef.current = map
+    try {
+      localStorage.setItem(getUserStorageKey(userId, 'gowithus_notif_received_v1'), JSON.stringify(map))
+    } catch {}
+    return stamp
+  }
+
+  const openMySettingsModal = () => {
+    setIsAccountMenuOpen(false)
+    setSettingsTab('account')
+    const fallbackParts = (userName || '').trim().split(/\s+/)
+    setSelfEditDraft({
+      email: currentDirectoryUser?.email || normalizedUserEmail || userEmail || '',
+      given_name: currentDirectoryUser?.given_name || fallbackParts[0] || '',
+      surname: currentDirectoryUser?.surname || fallbackParts.slice(1).join(' ') || '',
+      contact_no: currentDirectoryUser?.contact_no || '',
+      smtp_password: '',
+    })
+    setSelfEditFeedback(null)
+    setOtpSent(false)
+    setOtpCode('')
+    setOtpNewPassword('')
+    setOtpConfirmPassword('')
+    setOtpFeedback(null)
+    setIsSettingsModalOpen(true)
+  }
   const [deleteConfirm, setDeleteConfirm] = useState(null)
   const [duplicatePrompt, setDuplicatePrompt] = useState(null)
 
@@ -412,6 +634,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     contactNo: '',
     password: '',
     role: 'staff',
+    modules: [...ALL_MODULE_IDS],
   })
   const [isCreatingUser, setIsCreatingUser] = useState(false)
   const [newUserFeedback, setNewUserFeedback] = useState(null)
@@ -440,7 +663,24 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     readUserStorage(userId, STORAGE_KEY, [])
   )
   const [flightAlerts, setFlightAlerts] = useState([])
-  const sentFlightAlertsRef = useRef(new Set())
+  const [showDashboardAlertBanner, setShowDashboardAlertBanner] = useState(false)
+  useEffect(() => {
+    if (flightAlerts.length === 0) {
+      setShowDashboardAlertBanner(false)
+      return undefined
+    }
+    setShowDashboardAlertBanner(true)
+    const timer = setTimeout(() => {
+      setShowDashboardAlertBanner(false)
+    }, 5000)
+    return () => clearTimeout(timer)
+  }, [flightAlerts])
+  const sentFlightAlertsRef = useRef(
+    new Set(readUserStorage(userId, SENT_FLIGHT_ALERTS_KEY, []))
+  )
+  useEffect(() => {
+    sentFlightAlertsRef.current = new Set(readUserStorage(userId, SENT_FLIGHT_ALERTS_KEY, []))
+  }, [userId])
   const [acknowledgedFlightAlerts, setAcknowledgedFlightAlerts] = useState(() =>
     readUserStorage(userId, ACK_FLIGHT_ALERTS_KEY, [])
   )
@@ -465,10 +705,12 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
         typeof item === 'string' ? item === alertKey : item?.key === alertKey
       )
       if (exists) return prev
-      return [
+      const next = [
         ...prev,
         { key: alertKey, by: byName, at: new Date().toISOString() },
       ]
+      upsertAppSetting('acknowledged_flight_alerts', next).catch(() => {})
+      return next
     })
     setFlightAlerts((prev) => prev.filter((a) => a.key !== alertKey))
     showToast(byName ? `Flight delay acknowledged by ${byName}.` : 'Flight delay acknowledged.')
@@ -625,8 +867,16 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
 
     fetchTravelEvents()
       .then((remoteEvents) => {
-        if (!cancelled && remoteEvents.length > 0) {
+        if (cancelled) return
+        if (remoteEvents.length > 0) {
           setTravelEvents(remoteEvents)
+        } else {
+          setTravelEvents((localEvents) => {
+            if (localEvents.length > 0) {
+              Promise.all(localEvents.map((ev) => upsertTravelEvent(ev))).catch(() => {})
+            }
+            return localEvents
+          })
         }
       })
       .catch((err) => {
@@ -635,13 +885,81 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
 
     fetchVisaRecords()
       .then((remoteVisas) => {
-        if (!cancelled && remoteVisas.length > 0) {
+        if (cancelled) return
+        if (remoteVisas.length > 0) {
           setVisaRecords(remoteVisas)
+        } else {
+          setVisaRecords((localVisas) => {
+            if (localVisas.length > 0) {
+              Promise.all(localVisas.map((v) => upsertVisaRecord(v))).catch(() => {})
+            }
+            return localVisas
+          })
         }
       })
       .catch((err) => {
         console.error('Failed to load visa records from Supabase:', err)
       })
+
+    fetchTourEvents()
+      .then((remoteTours) => {
+        if (cancelled) return
+        if (remoteTours.length > 0) {
+          setTourEvents(remoteTours)
+        } else {
+          setTourEvents((localTours) => {
+            if (localTours.length > 0) {
+              Promise.all(localTours.map((t) => upsertTourEvent(t))).catch(() => {})
+            }
+            return localTours
+          })
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load tour events from Supabase:', err)
+      })
+
+    fetchHotelEvents()
+      .then((remoteHotels) => {
+        if (cancelled) return
+        if (remoteHotels.length > 0) {
+          setHotelEvents(remoteHotels)
+        } else {
+          setHotelEvents((localHotels) => {
+            if (localHotels.length > 0) {
+              Promise.all(localHotels.map((h) => upsertHotelEvent(h))).catch(() => {})
+            }
+            return localHotels
+          })
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load hotel events from Supabase:', err)
+      })
+
+    fetchAppSetting('company_profile')
+      .then((val) => {
+        if (!cancelled && val && typeof val === 'object') {
+          setCompanyProfile((prev) => ({ ...prev, ...val }))
+        }
+      })
+      .catch(() => {})
+
+    fetchAppSetting('boarding_stages')
+      .then((val) => {
+        if (!cancelled && val && typeof val === 'object') {
+          setBoardingStages((prev) => ({ ...val, ...prev }))
+        }
+      })
+      .catch(() => {})
+
+    fetchAppSetting('acknowledged_flight_alerts')
+      .then((val) => {
+        if (!cancelled && Array.isArray(val) && val.length > 0) {
+          setAcknowledgedFlightAlerts(val)
+        }
+      })
+      .catch(() => {})
 
     const refreshDbStatus = () => {
       checkDatabaseHealth().then((ok) => {
@@ -710,6 +1028,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
             continue
           }
 
+          const alreadyNotified = sentFlightAlertsRef.current.has(alertKey)
           setFlightAlerts((prev) => {
             if (prev.some((a) => a.key === alertKey)) return prev
             return [
@@ -720,14 +1039,22 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 flight_number: ev.flight_number || '',
                 message: r.message,
                 google_url: r.google_url,
-                emailStatus: 'Sending immediate email alert...',
+                emailStatus: '',
               },
               ...prev,
             ]
           })
 
-          if (!sentFlightAlertsRef.current.has(alertKey)) {
+          if (!alreadyNotified) {
             sentFlightAlertsRef.current.add(alertKey)
+            try {
+              localStorage.setItem(
+                getUserStorageKey(userId, SENT_FLIGHT_ALERTS_KEY),
+                JSON.stringify(Array.from(sentFlightAlertsRef.current))
+              )
+            } catch {
+              // ignore quota errors
+            }
 
             if (typeof Notification !== 'undefined') {
               if (Notification.permission === 'granted') {
@@ -744,52 +1071,6 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 })
               }
             }
-
-            const matchedCustomer = (confirmedRecords || []).find(
-              (rec) =>
-                (ev.passport_number && rec.passport_number === ev.passport_number) ||
-                (`${rec.given_names || ''} ${rec.surname || ''}`.trim().toLowerCase() ===
-                  (ev.passenger_name || '').trim().toLowerCase())
-            )
-
-            apiFetch('/api/flights/send-alert', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                passenger_name: ev.passenger_name || '',
-                flight_number: ev.flight_number || '',
-                pnr: ev.pnr || '',
-                travel_from: ev.travel_from || '',
-                travel_to: ev.travel_to || ev.destination || '',
-                saved_date: ev.travel_date || '',
-                saved_departure_time: ev.departure_time || '',
-                saved_arrival_time: ev.arrival_time || '',
-                live_date: r.live_date || '',
-                live_departure_time: r.live_departure_time || '',
-                live_arrival_time: r.live_arrival_time || '',
-                change_summary: r.message || '',
-                customer_email: matchedCustomer?.email || '',
-                google_url: r.google_url || '',
-              }),
-            })
-              .then((res) => res.json())
-              .then((emailRes) => {
-                if (cancelled) return
-                const statusText = emailRes.sent
-                  ? `Email alert sent immediately to ${emailRes.recipient}`
-                  : emailRes.detail || 'Email alert not sent (SMTP not configured)'
-                setFlightAlerts((prev) =>
-                  prev.map((a) => (a.key === alertKey ? { ...a, emailStatus: statusText } : a))
-                )
-              })
-              .catch(() => {
-                if (cancelled) return
-                setFlightAlerts((prev) =>
-                  prev.map((a) =>
-                    a.key === alertKey ? { ...a, emailStatus: 'Failed to send email alert' } : a
-                  )
-                )
-              })
           }
         }
       } catch {
@@ -797,11 +1078,10 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
       }
     }
 
-    runAutoFlightCheck()
-    const timer = setInterval(runAutoFlightCheck, 5 * 60 * 1000)
+    const stopSchedule = scheduleDailyFlightSlotChecks(runAutoFlightCheck)
     return () => {
       cancelled = true
-      clearInterval(timer)
+      stopSchedule()
     }
   }, [travelEvents, confirmedRecords])
   const [isDragging, setIsDragging] = useState(false)
@@ -1554,28 +1834,149 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
     }
   }
 
-  return (
-    <div
-      className={`min-h-screen bg-[#F3F8FD] text-slate-900 ${!isSuperAdmin ? 'select-none' : ''}`}
-      onCopy={!isSuperAdmin ? (e) => { e.preventDefault(); showToast('Copying is disabled for Staff accounts.', 'error') } : undefined}
-      onCut={!isSuperAdmin ? (e) => e.preventDefault() : undefined}
-      onContextMenu={!isSuperAdmin ? (e) => e.preventDefault() : undefined}
-    >
-      {!isSuperAdmin && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-50 flex flex-wrap items-center justify-around gap-16 overflow-hidden opacity-[0.06]"
-        >
-          {Array.from({ length: 12 }).map((_, idx) => (
-            <span
-              key={idx}
-              className="-rotate-24 whitespace-nowrap text-sm font-extrabold tracking-widest text-slate-900"
-            >
-              STAFF • {userEmail || displayUserName}
-            </span>
-          ))}
+  if (!isSuperAdmin && currentDirectoryUser && currentDirectoryUser.approved === false) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F3F8FD] p-4">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xl">
+          <h2 className="text-lg font-bold text-slate-900">Account Pending Admin Approval</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            Your registration for <span className="font-semibold">{currentDirectoryUser.email}</span>{' '}
+            is waiting for Super Admin approval before you can access the dashboard.
+          </p>
+          <button
+            type="button"
+            onClick={() => supabase?.auth?.signOut()}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D63C8]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Back to Sign In</span>
+          </button>
         </div>
-      )}
+      </main>
+    )
+  }
+
+  const notifyItems = (() => {
+    const list = []
+    if (isSuperAdmin) {
+      for (const u of teamUsers) {
+        if (u.approved === false) {
+          list.push({
+            id: `pending-user-${u.email}`,
+            moduleLabel: 'Team Access',
+            title: 'New Staff Registration',
+            message: `${u.full_name || u.email} (${u.email}) is waiting for Admin approval.`,
+            receivedAt: getNotifReceivedAt(`pending-user-${u.email}`),
+            actionLabel: 'Approve',
+            onAction: () => {
+              setDismissedNotifIds((prev) =>
+                prev.includes(`pending-user-${u.email}`) ? prev : [...prev, `pending-user-${u.email}`]
+              )
+              setIsNotificationOpen(false)
+              setProfileDraft(companyProfile)
+              setProfileModalTab('users')
+              setNewUserFeedback(null)
+              setUserEditFeedback(null)
+              setEditingUserEmail('')
+              setEditUserDraft(null)
+              loadTeamUsers()
+              setIsProfileModalOpen(true)
+            },
+          })
+        }
+      }
+    }
+    if (canAccessModule('boarding_pass')) {
+      const nowMs = Date.now()
+      const horizonMs = nowMs + 48 * 3600 * 1000
+      const todayKey = new Date().toISOString().slice(0, 10)
+      for (const ev of travelEvents) {
+        if (!ev?.travel_date) continue
+        const dm = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(ev.travel_date.trim())
+        const isoDate = dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : ev.travel_date
+        const depMs = new Date(`${isoDate}T${ev.departure_time || '00:00'}`).getTime()
+        if (!Number.isNaN(depMs) && depMs >= nowMs && depMs <= horizonMs) {
+          const isIntl = isInternationalRoute(ev.travel_from, ev.travel_to || ev.destination)
+          const notifId = isIntl ? `bp-${ev.id}-${todayKey}` : `bp-${ev.id}`
+          list.push({
+            id: notifId,
+            moduleLabel: 'Boarding Pass',
+            badgeLabel: isIntl ? 'International' : 'Domestic',
+            isIntl,
+            message: `${ev.passenger_name || 'Passenger'}${ev.flight_number ? ` • ${ev.flight_number}` : ''} • ${ev.travel_date}`,
+            receivedAt: getNotifReceivedAt(notifId),
+            actionLabel: 'Open',
+            onAction: () => {
+              setDismissedNotifIds((prev) => (prev.includes(notifId) ? prev : [...prev, notifId]))
+              setIsNotificationOpen(false)
+              setActiveTab('boarding_pass')
+            },
+          })
+        }
+      }
+    }
+    return list.filter((item) => !dismissedNotifIds.includes(item.id))
+  })()
+  const unreadNotificationCount =
+    flightAlerts.filter((a) => !readNotifIds.includes(a.key)).length +
+    notifyItems.filter((item) => !readNotifIds.includes(item.id)).length
+
+  useEffect(() => {
+    if (userSettingsPrefs.showFlightNotifications === false) return
+    const pendingItems = [
+      ...flightAlerts.map((a) => ({
+        id: a.key,
+        title: `Air Ticket: ${a.passenger_name}${a.flight_number ? ` (${a.flight_number})` : ''}`,
+        body: a.message,
+      })),
+      ...notifyItems.map((item) => ({
+        id: item.id,
+        title: `${item.moduleLabel || 'Notification'}${item.badgeLabel ? ` (${item.badgeLabel})` : ''}`,
+        body: item.message,
+      })),
+    ]
+    if (pendingItems.length === 0) return
+
+    const dispatchBrowserNotifs = () => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+      let changed = false
+      for (const n of pendingItems) {
+        if (sentSiteNotifsRef.current.has(n.id)) continue
+        sentSiteNotifsRef.current.add(n.id)
+        changed = true
+        try {
+          new Notification(n.title, {
+            body: n.body,
+            icon: '/gowithus-logo.png',
+          })
+        } catch {}
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(
+            getUserStorageKey(userId, 'gowithus_sent_site_notifs_v1'),
+            JSON.stringify(Array.from(sentSiteNotifsRef.current))
+          )
+        } catch {}
+      }
+    }
+
+    if (typeof Notification !== 'undefined') {
+      if (Notification.permission === 'granted') {
+        dispatchBrowserNotifs()
+      } else if (Notification.permission === 'default') {
+        Notification.requestPermission()
+          .then((perm) => {
+            setNotifPermission(perm)
+            if (perm === 'granted') dispatchBrowserNotifs()
+          })
+          .catch(() => {})
+      }
+    }
+  }, [flightAlerts, notifyItems, userId, userSettingsPrefs.showFlightNotifications])
+
+  return (
+    <div className="min-h-screen bg-[#F3F8FD] text-slate-900">
       {/* Toast Notification */}
       {toast && (
         <div
@@ -1637,8 +2038,8 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       setIsSearchScopeOpen(false)
+                      const q = searchText.trim().toLowerCase()
                       if (searchScope.id === 'customers') {
-                        const q = searchText.trim().toLowerCase()
                         const matches = q
                           ? confirmedRecords.filter((r) =>
                               [
@@ -1650,6 +2051,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                                 r.company_name,
                                 r.email_address,
                                 r.phone_number,
+                                r.remarks,
                               ]
                                 .filter(Boolean)
                                 .join(' ')
@@ -1657,13 +2059,98 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                                 .includes(q)
                             )
                           : []
+                        if (matches.length >= 1) {
+                          setCustomerSearchTarget({
+                            query: searchText.trim(),
+                            customerId: matches[0].id,
+                            ts: Date.now(),
+                          })
+                          setSearchText('')
+                          setActiveTab('customers')
+                          return
+                        }
+                        const ticketMatch = q
+                          ? travelEvents.find((ev) =>
+                              [
+                                ev.passenger_name,
+                                ev.pnr,
+                                ev.flight_number,
+                                ev.travel_from,
+                                ev.travel_to,
+                                ev.destination,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                          : null
+                        if (ticketMatch) {
+                          setInitialViewingTravel(ticketMatch)
+                          setSearchText('')
+                          setActiveTab('plan')
+                          return
+                        }
                         setCustomerSearchTarget({
                           query: searchText.trim(),
-                          customerId: matches.length >= 1 ? matches[0].id : null,
+                          customerId: null,
                           ts: Date.now(),
                         })
                         setSearchText('')
+                        setActiveTab('customers')
+                        return
                       }
+                      if (searchScope.id === 'plan' || searchScope.id === 'travel') {
+                        const ticketMatch = q
+                          ? travelEvents.find((ev) =>
+                              [
+                                ev.passenger_name,
+                                ev.pnr,
+                                ev.flight_number,
+                                ev.travel_from,
+                                ev.travel_to,
+                                ev.destination,
+                                ev.travel_date,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                          : null
+                        if (ticketMatch) {
+                          setInitialViewingTravel(ticketMatch)
+                          setSearchText('')
+                          setActiveTab('plan')
+                          return
+                        }
+                      }
+                      if (searchScope.id === 'visa') {
+                        const visaMatch = q
+                          ? visaRecords.find((v) =>
+                              [
+                                v.application_no,
+                                v.customer_name,
+                                v.vendor_name,
+                                v.passenger_name,
+                                v.country,
+                                v.visa_category,
+                                v.status,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                          : null
+                        if (visaMatch) {
+                          setInitialViewingVisa(visaMatch)
+                          setSearchText('')
+                          setActiveTab('visa')
+                          return
+                        }
+                      }
+                      setSearchText('')
                       setActiveTab(searchScope.tab)
                     } else if (e.key === 'Escape') {
                       setIsSearchScopeOpen(false)
@@ -1674,36 +2161,87 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 />
 
                 {!isSearchScopeOpen &&
-                  searchScope.id === 'customers' &&
                   searchText.trim().length > 0 && (() => {
                     const q = searchText.trim().toLowerCase()
-                    const matches = confirmedRecords
-                      .filter((r) =>
-                        [
-                          r.title,
-                          r.first_name,
-                          r.last_name,
-                          r.display_name,
-                          r.passport_number,
-                          r.company_name,
-                          r.email_address,
-                          r.phone_number,
-                        ]
-                          .filter(Boolean)
-                          .join(' ')
-                          .toLowerCase()
-                          .includes(q)
-                      )
-                      .slice(0, 8)
+                    const custMatches =
+                      searchScope.id === 'customers'
+                        ? confirmedRecords
+                            .filter((r) =>
+                              [
+                                r.title,
+                                r.first_name,
+                                r.last_name,
+                                r.display_name,
+                                r.passport_number,
+                                r.company_name,
+                                r.email_address,
+                                r.phone_number,
+                                r.remarks,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                            .slice(0, 8)
+                        : []
+                    const travelMatches =
+                      searchScope.id === 'customers' || searchScope.id === 'plan' || searchScope.id === 'travel'
+                        ? travelEvents
+                            .filter((ev) =>
+                              [
+                                ev.passenger_name,
+                                ev.pnr,
+                                ev.flight_number,
+                                ev.travel_from,
+                                ev.travel_to,
+                                ev.destination,
+                                ev.travel_date,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                            .slice(0, searchScope.id === 'customers' ? 3 : 8)
+                        : []
+                    const visaMatches =
+                      searchScope.id === 'visa'
+                        ? visaRecords
+                            .filter((v) =>
+                              [
+                                v.application_no,
+                                v.customer_name,
+                                v.vendor_name,
+                                v.passenger_name,
+                                v.country,
+                                v.visa_category,
+                                v.status,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(q)
+                            )
+                            .slice(0, 8)
+                        : []
+                    const hasSupportedList =
+                      searchScope.id === 'customers' ||
+                      searchScope.id === 'plan' ||
+                      searchScope.id === 'travel' ||
+                      searchScope.id === 'visa'
+                    if (!hasSupportedList) {
+                      return null
+                    }
                     return (
                       <div className="absolute left-0 top-9 z-50 w-80 overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl">
-                        {matches.length === 0 ? (
+                        {custMatches.length === 0 && travelMatches.length === 0 && visaMatches.length === 0 ? (
                           <div className="px-3 py-2.5 text-xs text-slate-400">
-                            No matching customers found.
+                            No matching records found.
                           </div>
                         ) : (
                           <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
-                            {matches.map((rec) => {
+                            {custMatches.map((rec) => {
                               const fullName = [rec.title, rec.first_name, rec.last_name]
                                 .filter(Boolean)
                                 .join(' ')
@@ -1726,18 +2264,64 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                                     <div className="truncate font-semibold text-slate-900">
                                       {fullName || 'Unnamed Passenger'}
                                     </div>
-                                    {rec.company_name && (
-                                      <div className="truncate text-[10px] text-slate-500">
-                                        {rec.company_name}
-                                      </div>
-                                    )}
+                                    <div className="truncate text-[10px] text-slate-500">
+                                      {rec.phone_number || rec.company_name || (rec.is_domestic ? 'Domestic • No PP' : '')}
+                                    </div>
                                   </div>
                                   <span className="shrink-0 font-mono text-[11px] font-semibold text-blue-700">
-                                    {rec.passport_number || '—'}
+                                    {rec.passport_number || 'Domestic'}
                                   </span>
                                 </button>
                               )
                             })}
+                            {travelMatches.map((ev) => (
+                              <button
+                                key={`trv-${ev.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setInitialViewingTravel(ev)
+                                  setSearchText('')
+                                  setActiveTab('plan')
+                                }}
+                                className="flex w-full items-center justify-between gap-2 bg-slate-50/60 px-3 py-2 text-left text-xs hover:bg-blue-50"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-slate-900">
+                                    {ev.passenger_name || 'Passenger'}
+                                  </div>
+                                  <div className="truncate text-[10px] text-slate-500">
+                                    {ev.flight_number || ''} • {ev.travel_from && ev.travel_to ? `${ev.travel_from} → ${ev.travel_to}` : ev.destination || ''} • {ev.travel_date || ''}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] font-semibold text-emerald-700">
+                                  {ev.pnr || 'Ticket'}
+                                </span>
+                              </button>
+                            ))}
+                            {visaMatches.map((v) => (
+                              <button
+                                key={`visa-${v.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setInitialViewingVisa(v)
+                                  setSearchText('')
+                                  setActiveTab('visa')
+                                }}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-blue-50"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-slate-900">
+                                    {v.customer_name || v.vendor_name || v.passenger_name || 'Visa'}
+                                  </div>
+                                  <div className="truncate text-[10px] text-slate-500">
+                                    {v.country || ''} • {v.status || ''}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] font-semibold text-indigo-700">
+                                  {v.application_no || 'Visa'}
+                                </span>
+                              </button>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -1751,7 +2335,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                       onClick={() => setIsSearchScopeOpen(false)}
                     />
                     <div className="absolute left-0 top-9 z-50 w-56 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-800 shadow-xl">
-                      {SEARCH_SCOPES.map((scope) => {
+                      {SEARCH_SCOPES.filter((scope) => canAccessTab(scope.tab)).map((scope) => {
                         const isSelected = scope.id === searchScope.id
                         return (
                           <button
@@ -1776,133 +2360,268 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                     </div>
                   </>
                 )}
-
-                {searchText.trim().length > 0 && !isSearchScopeOpen && (
-                  <div className="absolute left-0 top-9 z-50 max-h-64 w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1.5 text-slate-800 shadow-xl">
-                    {(() => {
-                      const q = searchText.trim().toLowerCase()
-                      const matches =
-                        searchScope.id === 'customers'
-                          ? confirmedRecords
-                              .filter((r) =>
-                                [r.first_name, r.last_name, r.passport_number, r.phone_number, r.company_name]
-                                  .join(' ')
-                                  .toLowerCase()
-                                  .includes(q)
-                              )
-                              .slice(0, 6)
-                              .map((r) => ({
-                                id: r.id,
-                                title: [r.title, r.first_name, r.last_name].filter(Boolean).join(' ') || 'Customer',
-                                sub: `${r.passport_number || '—'} • ${r.nationality || ''}`,
-                                onPick: () => {
-                                  setActiveTab('customers')
-                                  setSearchText('')
-                                },
-                              }))
-                          : searchScope.id === 'visa'
-                            ? visaRecords
-                                .filter((v) =>
-                                  [v.passenger_name, v.country, v.visa_type, v.status]
-                                    .join(' ')
-                                    .toLowerCase()
-                                    .includes(q)
-                                )
-                                .slice(0, 6)
-                                .map((v) => ({
-                                  id: v.id,
-                                  title: v.passenger_name || 'Visa',
-                                  sub: `${v.country || ''} • ${v.status || ''}`,
-                                  onPick: () => {
-                                    setInitialViewingVisa(v)
-                                    setActiveTab('visa')
-                                    setSearchText('')
-                                  },
-                                }))
-                            : travelEvents
-                                .filter((ev) =>
-                                  [ev.passenger_name, ev.flight_number, ev.pnr, ev.travel_from, ev.travel_to, ev.travel_date]
-                                    .join(' ')
-                                    .toLowerCase()
-                                    .includes(q)
-                                )
-                                .slice(0, 6)
-                                .map((ev) => ({
-                                  id: ev.id,
-                                  title: `${ev.passenger_name || 'Passenger'} (${ev.flight_number || ev.pnr || ''})`,
-                                  sub: `${ev.travel_date || ''} • ${ev.travel_from || ''} → ${ev.travel_to || ''}`,
-                                  onPick: () => {
-                                    setInitialViewingTravel(ev)
-                                    setActiveTab(searchScope.tab)
-                                    setSearchText('')
-                                  },
-                                }))
-                      if (matches.length === 0) {
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveTab(searchScope.tab)
-                              setSearchText('')
-                            }}
-                            className="w-full rounded-md px-3 py-2 text-left text-xs text-slate-500 hover:bg-slate-50"
-                          >
-                            Open {searchScope.label} →
-                          </button>
-                        )
-                      }
-                      return matches.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={m.onPick}
-                          className="flex w-full flex-col rounded-md px-3 py-1.5 text-left transition hover:bg-slate-50"
-                        >
-                          <span className="truncate text-xs font-semibold text-slate-900">{m.title}</span>
-                          <span className="truncate text-[10px] text-slate-500">{m.sub}</span>
-                        </button>
-                      ))
-                    })()}
-                  </div>
-                )}
               </div>
             </div>
           </div>
 
           <div className="relative flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setProfileDraft(companyProfile)
-                setProfileModalTab('company')
-                setNewUserFeedback(null)
-                setIsAccountMenuOpen(false)
-                setIsProfileModalOpen(true)
-              }}
-              title="Edit Company Profile"
-              className="hidden items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-200 transition hover:bg-white/10 sm:flex"
-            >
-              <span className="max-w-[130px] truncate">
-                {companyProfile.companyName || companyProfile.shortName}
-              </span>
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-            </button>
+            {isSuperAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileDraft(companyProfile)
+                    setProfileModalTab('company')
+                    setNewUserFeedback(null)
+                    setUserEditFeedback(null)
+                    setEditingUserEmail('')
+                    setEditUserDraft(null)
+                    loadTeamUsers()
+                    setIsAccountMenuOpen(false)
+                    setIsProfileModalOpen(true)
+                  }}
+                  title="Edit Company Profile"
+                  className="hidden items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-200 transition hover:bg-white/10 sm:flex"
+                >
+                  <span className="max-w-[130px] truncate">
+                    {companyProfile.companyName || companyProfile.shortName}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                </button>
 
-            <span className="hidden h-4 w-px bg-slate-600/70 sm:inline-block" />
+                <span className="hidden h-4 w-px bg-slate-600/70 sm:inline-block" />
+              </>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('boarding_pass')}
-              title="Flight & Boarding Alerts"
-              className="relative flex h-7 w-7 items-center justify-center rounded-md text-slate-300 transition hover:bg-white/10 hover:text-white"
-            >
-              <Bell className="h-4 w-4" />
-              {flightAlerts.length > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
-                  {flightAlerts.length}
-                </span>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAccountMenuOpen(false)
+                  setIsNotificationOpen((v) => !v)
+                }}
+                title="Alerts & Notifications"
+                aria-label="Alerts and Notifications"
+                className="relative flex h-7 w-7 items-center justify-center rounded-md text-slate-300 transition hover:bg-white/10 hover:text-white"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotificationCount > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+                    {unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+
+              {isNotificationOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setIsNotificationOpen(false)}
+                  />
+                  <div className="absolute right-0 top-10 z-50 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-[#F8FAFC] text-slate-800 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.3)] sm:w-[380px]">
+                    <div className="flex items-center justify-between bg-gradient-to-r from-[#0F172A] to-[#1E293B] px-4 py-3 text-white">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-sky-300">
+                          <Bell className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="text-xs font-bold tracking-wide">Notifications</span>
+                        {notifPermission === 'default' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof Notification !== 'undefined') {
+                                Notification.requestPermission()
+                                  .then((perm) => setNotifPermission(perm))
+                                  .catch(() => {})
+                              }
+                            }}
+                            className="rounded-md bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                          >
+                            Enable Alerts
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsNotificationOpen(false)}
+                        className="rounded-lg p-1 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                        aria-label="Close notifications"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="max-h-[70vh] space-y-2 overflow-y-auto p-2.5">
+                      {flightAlerts.length === 0 && notifyItems.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center rounded-xl bg-white py-10 text-center ring-1 ring-slate-200/70">
+                          <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                            <Bell className="h-4 w-4" />
+                          </div>
+                          <p className="text-xs font-semibold text-slate-600">All caught up!</p>
+                          <p className="mt-0.5 text-[11px] text-slate-400">No new notifications.</p>
+                        </div>
+                      ) : (
+                        <>
+                          {flightAlerts.map((alert) => (
+                            <div
+                              key={alert.key}
+                              className="rounded-xl bg-white p-3 shadow-2xs ring-1 ring-amber-200/90 transition hover:ring-amber-300"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                    <AlertTriangle className="h-2.5 w-2.5" />
+                                    Air Ticket
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-amber-700">
+                                    Time Changed
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    title="Mark as read"
+                                    onClick={() => {
+                                      setReadNotifIds((prev) =>
+                                        prev.includes(alert.key) ? prev : [...prev, alert.key]
+                                      )
+                                      setFlightAlerts((prev) =>
+                                        prev.filter((a) => a.key !== alert.key)
+                                      )
+                                    }}
+                                    className="rounded-md p-1 text-slate-400 transition hover:bg-blue-50 hover:text-[#2474E5]"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Clear"
+                                    onClick={() =>
+                                      setFlightAlerts((prev) =>
+                                        prev.filter((a) => a.key !== alert.key)
+                                      )
+                                    }
+                                    className="rounded-md p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFlightAlerts((prev) =>
+                                    prev.filter((a) => a.key !== alert.key)
+                                  )
+                                  setIsNotificationOpen(false)
+                                  setInitialViewingTravel(alert.event)
+                                  setActiveTab('plan')
+                                }}
+                                className="mt-1.5 block w-full text-left"
+                              >
+                                <p className="truncate text-xs font-bold text-slate-900">
+                                  {alert.passenger_name}
+                                  {alert.flight_number ? ` • ${alert.flight_number}` : ''}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-slate-500">
+                                  {alert.message}
+                                </p>
+                                <p className="mt-1 text-[10px] font-medium text-slate-400">
+                                  Received: {getNotifReceivedAt(alert.key)}
+                                </p>
+                              </button>
+                            </div>
+                          ))}
+
+                          {notifyItems.map((item) => (
+                            <div
+                              key={item.id}
+                              className="rounded-xl bg-white p-3 shadow-2xs ring-1 ring-slate-200/80 transition hover:ring-blue-300"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                    <Ticket className="h-2.5 w-2.5 text-[#2474E5]" />
+                                    {item.moduleLabel || 'Module'}
+                                  </span>
+                                  <span
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      item.isIntl
+                                        ? 'bg-indigo-50 text-indigo-700'
+                                        : 'bg-blue-50 text-[#1D63C8]'
+                                    }`}
+                                  >
+                                    {item.badgeLabel || item.title}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    title="Mark as read"
+                                    onClick={() => {
+                                      setReadNotifIds((prev) =>
+                                        prev.includes(item.id) ? prev : [...prev, item.id]
+                                      )
+                                      setDismissedNotifIds((prev) =>
+                                        prev.includes(item.id) ? prev : [...prev, item.id]
+                                      )
+                                    }}
+                                    className="rounded-md p-1 text-slate-400 transition hover:bg-blue-50 hover:text-[#2474E5]"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Clear"
+                                    onClick={() =>
+                                      setDismissedNotifIds((prev) => [...prev, item.id])
+                                    }
+                                    className="rounded-md p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={item.onAction}
+                                className="mt-1.5 block w-full text-left"
+                              >
+                                <p className="text-xs font-semibold text-slate-800 hover:text-[#2474E5]">
+                                  {item.message}
+                                </p>
+                                {item.receivedAt && (
+                                  <p className="mt-1 text-[10px] font-medium text-slate-400">
+                                    Received: {item.receivedAt}
+                                  </p>
+                                )}
+                              </button>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+
+                    {(flightAlerts.length > 0 || notifyItems.length > 0) && (
+                      <div className="flex items-center justify-end border-t border-slate-200/70 bg-white px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFlightAlerts([])
+                            setDismissedNotifIds((prev) => [
+                              ...new Set([...prev, ...notifyItems.map((i) => i.id)]),
+                            ])
+                          }}
+                          className="rounded-lg bg-red-50 px-3 py-1 text-[11px] font-semibold text-red-600 transition hover:bg-red-100"
+                        >
+                          All Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
-            </button>
+            </div>
 
             <button
               type="button"
@@ -1929,10 +2648,12 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-xs font-extrabold uppercase tracking-wide text-slate-900">
-                          {companyProfile.companyName || 'GO WITH US HOLIDAYS'}
+                          {isSuperAdmin
+                            ? companyProfile.companyName || 'GO WITH US HOLIDAYS'
+                            : displayUserName}
                         </p>
                         <p className="truncate text-xs text-slate-500">
-                          {userEmail || 'info@gowithus.in'}
+                          {currentDirectoryUser?.email || userEmail || ''}
                         </p>
                       </div>
                     </div>
@@ -1946,30 +2667,42 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                     </button>
                   </div>
 
-                  <p className="mt-3 text-[11px] text-slate-500">
-                    Role:{' '}
-                    <span className="font-semibold text-slate-800">
-                      {isSuperAdmin ? 'Super Admin' : 'Staff'}
-                    </span>
-                    {' • '}ID: <span className="font-mono text-slate-700">{String(userId || '').slice(0, 12)}</span>
-                  </p>
+                  {isSuperAdmin && (
+                    <p className="mt-3 text-[11px] text-slate-500">
+                      Role:{' '}
+                      <span className="font-semibold text-slate-800">Super Admin</span>
+                      {' • '}ID: <span className="font-mono text-slate-700">{String(userId || '').slice(0, 12)}</span>
+                    </p>
+                  )}
 
                   <div className="my-3 border-t border-slate-100" />
 
-                  <div className="flex items-center justify-between text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsAccountMenuOpen(false)
-                        setProfileDraft(companyProfile)
-                        setProfileModalTab('company')
-                        setNewUserFeedback(null)
-                        setIsProfileModalOpen(true)
-                      }}
-                      className="font-medium text-[#2474E5] hover:underline"
-                    >
-                      My Account
-                    </button>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-3">
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAccountMenuOpen(false)
+                            setProfileDraft(companyProfile)
+                            setProfileModalTab('company')
+                            setNewUserFeedback(null)
+                            setIsProfileModalOpen(true)
+                          }}
+                          className="font-medium text-[#2474E5] hover:underline"
+                        >
+                          My Account
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={openMySettingsModal}
+                        className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-[#2474E5]"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        <span>Settings</span>
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={async () => {
@@ -2007,6 +2740,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
         >
           <div className="px-2.5">
             <nav className="space-y-1">
+              {canAccessModule('dashboard') && (
               <button
                 type="button"
                 onClick={() => {
@@ -2024,7 +2758,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <span>Dashboard</span>
                 </span>
               </button>
+              )}
 
+              {canAccessModule('customers') && (
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'customers' || activeTab === 'upload' || activeTab === 'new_customer'
@@ -2062,7 +2798,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
 
+              {canAccessModule('travel') && (
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'plan' || activeTab === 'travel'
@@ -2102,8 +2840,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
 
-              {(activeTab === 'plan' || activeTab === 'travel' || activeTab === 'boarding_pass') && (
+              {canAccessModule('boarding_pass') && (activeTab === 'plan' || activeTab === 'travel' || activeTab === 'boarding_pass') && (
                 <div className="ml-4 border-l-2 border-slate-200 pl-2">
                   <button
                     type="button"
@@ -2123,6 +2862,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 </div>
               )}
 
+              {canAccessModule('tour_calendar') && (
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'tour_calendar'
@@ -2160,7 +2900,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
 
+              {canAccessModule('hotel') && (
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'hotel'
@@ -2198,7 +2940,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
 
+              {canAccessModule('visa') && (
               <div
                 className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'visa'
@@ -2241,7 +2985,9 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
 
+              {canAccessModule('flight_report') && (
               <button
                 type="button"
                 onClick={() => {
@@ -2259,161 +3005,244 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <span>Reports</span>
                 </span>
               </button>
+              )}
             </nav>
           </div>
 
-          {/* Quick Summary (Compact 2x2 at Bottom of Sidebar) */}
-          <div className="border-t border-slate-200 p-2">
-            <div className="rounded-lg border border-slate-200 bg-white p-2 shadow-2xs">
-              <p className="mb-1.5 px-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                Quick Summary
-              </p>
-              <div className="grid grid-cols-2 gap-1 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(hasNewCustomerDraft && queue.length === 0 ? 'new_customer' : 'upload')
-                    setMobileMenuOpen(false)
-                  }}
-                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
-                  title="Pending Customers (Uploaded / draft passports waiting confirmation)"
-                >
-                  <span>P.Cust</span>
-                  <span className="font-bold text-amber-600">
-                    {queue.length + (hasNewCustomerDraft ? 1 : 0)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInitialViewingTravel(null)
-                    setTravelOpenAdd(false)
-                    setActiveTab('travel')
-                    setMobileMenuOpen(false)
-                  }}
-                  className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-slate-600 hover:bg-slate-100"
-                  title="Today's Tickets"
-                >
-                  <span>Tickets</span>
-                  <span className="font-bold text-[#2474E5]">
-                    {
-                      travelEvents.filter((ev) => {
-                        const todayStart = new Date()
-                        todayStart.setHours(0, 0, 0, 0)
-                        const todayMs = todayStart.getTime()
-                        const parseD = (s) => {
-                          const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((s || '').trim())
-                          return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime() : null
-                        }
-                        const d1 = parseD(ev.travel_date)
-                        const d2 = ev.return_date ? parseD(ev.return_date) : null
-                        return d1 === todayMs || d2 === todayMs
-                      }).length
+          {/* Quick Summary (Travel Boarding-Pass Manifest Card) */}
+          <div className="border-t border-slate-200/80 p-2">
+            {(() => {
+              const todayStart = new Date()
+              todayStart.setHours(0, 0, 0, 0)
+              const todayMs = todayStart.getTime()
+              const parseD = (s) => {
+                const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((s || '').trim())
+                return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime() : null
+              }
+              const todayFlightsCount = travelEvents.filter((ev) => {
+                const d1 = parseD(ev.travel_date)
+                const d2 = ev.return_date ? parseD(ev.return_date) : null
+                return d1 === todayMs || d2 === todayMs
+              }).length
+
+              const pendingVisasCount =
+                visaRecords.filter(
+                  (v) =>
+                    ![
+                      'Approved',
+                      'Ready for Collection',
+                      'Document ready to collect',
+                      'Rejected',
+                    ].includes(v.status)
+                ).length + (hasVisaDraft ? 1 : 0)
+
+              const nowMs = Date.now()
+              const parseTs = (dStr, tStr) => {
+                const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((dStr || '').trim())
+                if (!m) return null
+                const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+                const tm = /^(\d{1,2}):(\d{2})/.exec((tStr || '').trim())
+                if (tm) d.setHours(Number(tm[1]), Number(tm[2]), 0, 0)
+                else d.setHours(9, 0, 0, 0)
+                return d.getTime()
+              }
+              const doneStages = new Set([
+                'Completed & Sent to WhatsApp / Email',
+                'Boarding Pass Issued',
+                'Completed',
+              ])
+              let boarding48Count = 0
+              for (const ev of travelEvents) {
+                const outTs = parseTs(ev.travel_date, ev.departure_time)
+                if (
+                  outTs !== null &&
+                  isAllowedBoardingPassFlight(
+                    ev.flight_number,
+                    ev.travel_from,
+                    ev.travel_to || ev.destination
+                  )
+                ) {
+                  const hrs = (outTs - nowMs) / 3600000
+                  if (hrs >= 0 && hrs <= 48 && !doneStages.has(boardingStages[`${ev.id}-outbound`] || 'Web Check-in Open')) {
+                    boarding48Count += 1
+                  }
+                }
+                if (ev.return_date) {
+                  const retTs = parseTs(ev.return_date, ev.return_departure_time)
+                  const retFlightNo = ev.return_flight_number || ev.flight_number || ''
+                  if (
+                    retTs !== null &&
+                    isAllowedBoardingPassFlight(
+                      retFlightNo,
+                      ev.return_from || ev.travel_to,
+                      ev.return_to || ev.travel_from
+                    )
+                  ) {
+                    const hrs = (retTs - nowMs) / 3600000
+                    if (hrs >= 0 && hrs <= 48 && !doneStages.has(boardingStages[`${ev.id}-return`] || 'Web Check-in Open')) {
+                      boarding48Count += 1
                     }
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInitialViewingTravel(null)
-                    setTravelOpenAdd(true)
-                    setActiveTab('travel')
-                    setMobileMenuOpen(false)
-                  }}
-                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
-                  title="Pending Ticket (Auto-saved Air Ticket draft)"
-                >
-                  <span>P.Tkt</span>
-                  <span className="font-bold text-amber-600">
-                    {hasTicketDraft ? 1 : 0}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInitialViewingVisa(null)
-                    setVisaStatusFilter('ALL')
-                    setVisaOpenAdd(hasVisaDraft)
-                    setActiveTab('visa')
-                    setMobileMenuOpen(false)
-                  }}
-                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
-                  title="Pending Visas + Visa Draft"
-                >
-                  <span>P.Visa</span>
-                  <span className="font-bold text-amber-600">
-                    {
-                      visaRecords.filter(
-                        (v) =>
-                          ![
-                            'Approved',
-                            'Ready for Collection',
-                            'Document ready to collect',
-                            'Rejected',
-                          ].includes(v.status)
-                      ).length + (hasVisaDraft ? 1 : 0)
-                    }
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('boarding_pass')
-                    setMobileMenuOpen(false)
-                  }}
-                  className="flex items-center justify-between rounded bg-amber-50/70 px-2 py-1 text-slate-600 hover:bg-amber-100/70"
-                  title="Pending Boarding (48h)"
-                >
-                  <span>P.Brd</span>
-                  <span className="font-bold text-amber-600">
-                    {
-                      (() => {
-                        const nowMs = Date.now()
-                        const parseTs = (dStr, tStr) => {
-                          const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((dStr || '').trim())
-                          if (!m) return null
-                          const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
-                          const tm = /^(\d{1,2}):(\d{2})/.exec((tStr || '').trim())
-                          if (tm) d.setHours(Number(tm[1]), Number(tm[2]), 0, 0)
-                          else d.setHours(9, 0, 0, 0)
-                          return d.getTime()
-                        }
-                        const doneStages = new Set([
-                          'Completed & Sent to WhatsApp / Email',
-                          'Boarding Pass Issued',
-                          'Completed',
-                        ])
-                        let pendingCount = 0
-                        for (const ev of travelEvents) {
-                          const outTs = parseTs(ev.travel_date, ev.departure_time)
-                          if (outTs !== null) {
-                            const hrs = (outTs - nowMs) / 3600000
-                            if (hrs >= 0 && hrs <= 48 && !doneStages.has(boardingStages[`${ev.id}-outbound`] || 'Web Check-in Open')) {
-                              pendingCount += 1
-                            }
-                          }
-                          if (ev.return_date) {
-                            const retTs = parseTs(ev.return_date, ev.return_departure_time)
-                            if (retTs !== null) {
-                              const hrs = (retTs - nowMs) / 3600000
-                              if (hrs >= 0 && hrs <= 48 && !doneStages.has(boardingStages[`${ev.id}-return`] || 'Web Check-in Open')) {
-                                pendingCount += 1
-                              }
-                            }
-                          }
-                        }
-                        return pendingCount
-                      })()
-                    }
-                  </span>
-                </button>
-              </div>
-            </div>
+                  }
+                }
+              }
+
+              const custDraftsCount = queue.length + (hasNewCustomerDraft ? 1 : 0)
+              const ticketDraftsCount = hasTicketDraft ? 1 : 0
+
+              return (
+                <div className="overflow-hidden rounded-xl border border-sky-200/90 bg-white shadow-xs">
+                  {/* Boarding Pass Header Strip */}
+                  <div className="flex items-center justify-between bg-gradient-to-r from-[#1d63dc] to-[#2b7fff] px-2.5 py-1.5 text-white">
+                    <span className="flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-widest">
+                      <Plane className="h-3 w-3 -rotate-12" />
+                      Quick Summary
+                    </span>
+                    <span className="text-[9px] font-medium tracking-wider text-sky-100/90">
+                      • • • ✈
+                    </span>
+                  </div>
+
+                  {/* Main Travel KPIs */}
+                  <div className="grid grid-cols-3 divide-x divide-slate-100 px-1 py-2">
+                    <button
+                      type="button"
+                      disabled={todayFlightsCount === 0}
+                      title={todayFlightsCount > 0 ? "View Today's Flights" : "No flights today"}
+                      onClick={() => {
+                        if (todayFlightsCount === 0) return
+                        setInitialViewingTravel(null)
+                        setTravelOpenAdd(false)
+                        setActiveTab('travel')
+                        setMobileMenuOpen(false)
+                      }}
+                      className={`flex flex-col items-center rounded-md px-1 py-0.5 text-center transition ${
+                        todayFlightsCount > 0
+                          ? 'cursor-pointer hover:bg-sky-50/70'
+                          : 'cursor-default opacity-75'
+                      }`}
+                    >
+                      <span className="text-sm font-extrabold leading-none tabular-nums text-[#1d63dc]">
+                        {todayFlightsCount}
+                      </span>
+                      <span className="mt-1 flex items-center gap-0.5 text-[9px] font-semibold text-slate-500">
+                        <Plane className="h-2.5 w-2.5 text-sky-500" />
+                        Flights
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={pendingVisasCount === 0}
+                      title={pendingVisasCount > 0 ? 'View Pending Visas' : 'No pending visas'}
+                      onClick={() => {
+                        if (pendingVisasCount === 0) return
+                        setInitialViewingVisa(null)
+                        setVisaStatusFilter('ALL')
+                        setVisaOpenAdd(hasVisaDraft)
+                        setActiveTab('visa')
+                        setMobileMenuOpen(false)
+                      }}
+                      className={`flex flex-col items-center rounded-md px-1 py-0.5 text-center transition ${
+                        pendingVisasCount > 0
+                          ? 'cursor-pointer hover:bg-amber-50/70'
+                          : 'cursor-default opacity-75'
+                      }`}
+                    >
+                      <span className="text-sm font-extrabold leading-none tabular-nums text-amber-600">
+                        {pendingVisasCount}
+                      </span>
+                      <span className="mt-1 flex items-center gap-0.5 text-[9px] font-semibold text-slate-500">
+                        <FileCheck2 className="h-2.5 w-2.5 text-amber-500" />
+                        Visas
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={boarding48Count === 0}
+                      title={boarding48Count > 0 ? 'View Boarding Pass (48h)' : 'No boarding passes due in 48h'}
+                      onClick={() => {
+                        if (boarding48Count === 0) return
+                        setActiveTab('boarding_pass')
+                        setMobileMenuOpen(false)
+                      }}
+                      className={`flex flex-col items-center rounded-md px-1 py-0.5 text-center transition ${
+                        boarding48Count > 0
+                          ? 'cursor-pointer hover:bg-indigo-50/70'
+                          : 'cursor-default opacity-75'
+                      }`}
+                    >
+                      <span className="text-sm font-extrabold leading-none tabular-nums text-indigo-600">
+                        {boarding48Count}
+                      </span>
+                      <span className="mt-1 flex items-center gap-0.5 text-[9px] font-semibold text-slate-500">
+                        <Ticket className="h-2.5 w-2.5 shrink-0 text-indigo-500" />
+                        B.Pass
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Perforated Ticket Tear Line */}
+                  <div className="relative flex items-center">
+                    <span className="-ml-1.5 h-3 w-3 shrink-0 rounded-full border border-sky-200/90 bg-slate-50" />
+                    <div className="w-full border-t border-dashed border-sky-200" />
+                    <span className="-mr-1.5 h-3 w-3 shrink-0 rounded-full border border-sky-200/90 bg-slate-50" />
+                  </div>
+
+                  {/* Bottom Stub: Drafts */}
+                  <div className="grid grid-cols-2 divide-x divide-slate-100 bg-sky-50/35">
+                    <button
+                      type="button"
+                      disabled={custDraftsCount === 0}
+                      title={custDraftsCount > 0 ? 'View Customer Drafts' : 'No customer drafts'}
+                      onClick={() => {
+                        if (custDraftsCount === 0) return
+                        setActiveTab(hasNewCustomerDraft && queue.length === 0 ? 'new_customer' : 'upload')
+                        setMobileMenuOpen(false)
+                      }}
+                      className={`flex items-center justify-between px-2.5 py-1.5 text-[9.5px] transition ${
+                        custDraftsCount > 0
+                          ? 'cursor-pointer hover:bg-sky-50'
+                          : 'cursor-default opacity-75'
+                      }`}
+                    >
+                      <span className="truncate font-medium text-slate-600">Cust. Draft</span>
+                      <span className="ml-1 font-bold tabular-nums text-slate-800">
+                        {custDraftsCount}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={ticketDraftsCount === 0}
+                      title={ticketDraftsCount > 0 ? 'View Ticket Drafts' : 'No ticket drafts'}
+                      onClick={() => {
+                        if (ticketDraftsCount === 0) return
+                        setInitialViewingTravel(null)
+                        setTravelOpenAdd(true)
+                        setActiveTab('travel')
+                        setMobileMenuOpen(false)
+                      }}
+                      className={`flex items-center justify-between px-2.5 py-1.5 text-[9.5px] transition ${
+                        ticketDraftsCount > 0
+                          ? 'cursor-pointer hover:bg-sky-50'
+                          : 'cursor-default opacity-75'
+                      }`}
+                    >
+                      <span className="truncate font-medium text-slate-600">Tkt. Draft</span>
+                      <span className="ml-1 font-bold tabular-nums text-slate-800">
+                        {ticketDraftsCount}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </aside>
 
         <main className="min-w-0 flex-1 space-y-4 px-3 py-4 pb-20 sm:px-5 lg:px-6 lg:pb-6">
-          {activeTab === 'dashboard' && flightAlerts.length > 0 && (
+          {activeTab === 'dashboard' && showDashboardAlertBanner && flightAlerts.length > 0 && (
             <div className="space-y-2">
               {flightAlerts.map((alert) => (
                 <div
@@ -2487,8 +3316,48 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
+              onQuickSaveDomesticCustomer={(raw) => {
+                const fullName = String(raw?.name || '').trim()
+                const parts = fullName.split(/\s+/).filter(Boolean)
+                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
+                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
+                )
+                const rest = titleMatch ? parts.slice(1) : parts
+                const firstName = rest[0] || fullName || 'Domestic Client'
+                const lastName = rest.slice(1).join(' ')
+                const existing = confirmedRecords.find((r) => {
+                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
+                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
+                })
+                if (existing) {
+                  showToast('Linked existing customer.')
+                  return existing
+                }
+                const newRec = {
+                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  title: titleMatch || 'Mr',
+                  first_name: firstName,
+                  last_name: lastName,
+                  passport_number: '',
+                  is_domestic: true,
+                  familyRole: raw?.familyRole || '',
+                  familyHeadId: raw?.familyHeadId || '',
+                  familyHeadName: raw?.familyHeadName || '',
+                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
+                  created_at: new Date().toISOString(),
+                }
+                setConfirmedRecords((prev) => [newRec, ...prev])
+                if (isSupabaseConfigured) {
+                  upsertPassportRecord(newRec).catch((err) => {
+                    console.error('Failed to save domestic customer to Supabase:', err)
+                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
+                  })
+                }
+                showToast('Domestic customer saved (without passport).')
+                return newRec
+              }}
               companyProfile={companyProfile}
-              userName={userName || (userEmail ? userEmail.split('@')[0] : 'User')}
+              userName={displayUserName}
               onNavigate={(tab) => setActiveTab(tab)}
               onViewExpiring={(mode) => {
                 setExpiringFilter(mode || 'within6m')
@@ -2518,9 +3387,13 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
             <BoardingPassSection
               travelEvents={travelEvents}
               boardingStages={boardingStages}
-              onChangeStage={(legKey, newStage) =>
-                setBoardingStages((prev) => ({ ...prev, [legKey]: newStage }))
-              }
+              onChangeStage={(legKey, newStage) => {
+                setBoardingStages((prev) => {
+                  const next = { ...prev, [legKey]: newStage }
+                  upsertAppSetting('boarding_stages', next).catch(() => {})
+                  return next
+                })
+              }}
               onBack={() => setActiveTab('dashboard')}
             />
           )}
@@ -2531,6 +3404,46 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
+              onQuickSaveDomesticCustomer={(raw) => {
+                const fullName = String(raw?.name || '').trim()
+                const parts = fullName.split(/\s+/).filter(Boolean)
+                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
+                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
+                )
+                const rest = titleMatch ? parts.slice(1) : parts
+                const firstName = rest[0] || fullName || 'Domestic Client'
+                const lastName = rest.slice(1).join(' ')
+                const existing = confirmedRecords.find((r) => {
+                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
+                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
+                })
+                if (existing) {
+                  showToast('Linked existing customer.')
+                  return existing
+                }
+                const newRec = {
+                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  title: titleMatch || 'Mr',
+                  first_name: firstName,
+                  last_name: lastName,
+                  passport_number: '',
+                  is_domestic: true,
+                  familyRole: raw?.familyRole || '',
+                  familyHeadId: raw?.familyHeadId || '',
+                  familyHeadName: raw?.familyHeadName || '',
+                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
+                  created_at: new Date().toISOString(),
+                }
+                setConfirmedRecords((prev) => [newRec, ...prev])
+                if (isSupabaseConfigured) {
+                  upsertPassportRecord(newRec).catch((err) => {
+                    console.error('Failed to save domestic customer to Supabase:', err)
+                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
+                  })
+                }
+                showToast('Domestic customer saved (without passport).')
+                return newRec
+              }}
               onBack={() => setActiveTab('dashboard')}
             />
           )}
@@ -2657,6 +3570,46 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
+              onQuickSaveDomesticCustomer={(raw) => {
+                const fullName = String(raw?.name || '').trim()
+                const parts = fullName.split(/\s+/).filter(Boolean)
+                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
+                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
+                )
+                const rest = titleMatch ? parts.slice(1) : parts
+                const firstName = rest[0] || fullName || 'Domestic Client'
+                const lastName = rest.slice(1).join(' ')
+                const existing = confirmedRecords.find((r) => {
+                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
+                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
+                })
+                if (existing) {
+                  showToast('Linked existing customer.')
+                  return existing
+                }
+                const newRec = {
+                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  title: titleMatch || 'Mr',
+                  first_name: firstName,
+                  last_name: lastName,
+                  passport_number: '',
+                  is_domestic: true,
+                  familyRole: raw?.familyRole || '',
+                  familyHeadId: raw?.familyHeadId || '',
+                  familyHeadName: raw?.familyHeadName || '',
+                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
+                  created_at: new Date().toISOString(),
+                }
+                setConfirmedRecords((prev) => [newRec, ...prev])
+                if (isSupabaseConfigured) {
+                  upsertPassportRecord(newRec).catch((err) => {
+                    console.error('Failed to save domestic customer to Supabase:', err)
+                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
+                  })
+                }
+                showToast('Domestic customer saved (without passport).')
+                return newRec
+              }}
               onUpdateEvent={(updatedEv) => {
                 setTravelEvents((prev) =>
                   prev.map((e) => (e.id === updatedEv.id ? { ...e, ...updatedEv } : e))
@@ -2704,6 +3657,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               onBack={() => setActiveTab('dashboard')}
               onAddTour={(t) => {
                 setTourEvents((prev) => [...prev, t])
+                upsertTourEvent(t).catch(() => {})
                 showToast('Tour schedule added.')
               }}
               onDeleteTour={
@@ -2717,6 +3671,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                         }"?`,
                         () => {
                           setTourEvents((prev) => prev.filter((t) => t.id !== id))
+                          deleteTourEvent(id).catch(() => {})
                           showToast('Tour schedule deleted.')
                         }
                       )
@@ -2735,12 +3690,16 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               onBack={() => setActiveTab('dashboard')}
               onAddHotel={(h) => {
                 setHotelEvents((prev) => [...prev, h])
+                upsertHotelEvent(h).catch(() => {})
                 showToast('Hotel booking added.')
               }}
               onUpdateHotel={(updated) => {
-                setHotelEvents((prev) =>
-                  prev.map((h) => (h.id === updated.id ? { ...h, ...updated } : h))
-                )
+                setHotelEvents((prev) => {
+                  const next = prev.map((h) => (h.id === updated.id ? { ...h, ...updated } : h))
+                  const merged = next.find((h) => h.id === updated.id) || updated
+                  upsertHotelEvent(merged).catch(() => {})
+                  return next
+                })
                 showToast('Hotel booking updated.')
               }}
               onDeleteHotel={
@@ -2754,6 +3713,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                         }"?`,
                         () => {
                           setHotelEvents((prev) => prev.filter((h) => h.id !== id))
+                          deleteHotelEvent(id).catch(() => {})
                           showToast('Hotel booking deleted.')
                         }
                       )
@@ -2772,6 +3732,46 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
+              onQuickSaveDomesticCustomer={(raw) => {
+                const fullName = String(raw?.name || '').trim()
+                const parts = fullName.split(/\s+/).filter(Boolean)
+                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
+                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
+                )
+                const rest = titleMatch ? parts.slice(1) : parts
+                const firstName = rest[0] || fullName || 'Domestic Client'
+                const lastName = rest.slice(1).join(' ')
+                const existing = confirmedRecords.find((r) => {
+                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
+                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
+                })
+                if (existing) {
+                  showToast('Linked existing customer.')
+                  return existing
+                }
+                const newRec = {
+                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  title: titleMatch || 'Mr',
+                  first_name: firstName,
+                  last_name: lastName,
+                  passport_number: '',
+                  is_domestic: true,
+                  familyRole: raw?.familyRole || '',
+                  familyHeadId: raw?.familyHeadId || '',
+                  familyHeadName: raw?.familyHeadName || '',
+                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
+                  created_at: new Date().toISOString(),
+                }
+                setConfirmedRecords((prev) => [newRec, ...prev])
+                if (isSupabaseConfigured) {
+                  upsertPassportRecord(newRec).catch((err) => {
+                    console.error('Failed to save domestic customer to Supabase:', err)
+                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
+                  })
+                }
+                showToast('Domestic customer saved (without passport).')
+                return newRec
+              }}
               onBack={() => setActiveTab('dashboard')}
               onAddEvent={(ev) => {
                 setTravelEvents((prev) => [...prev, ev])
@@ -3596,7 +4596,11 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
       {/* Company Profile & User Management Modal */}
       {isProfileModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+          <div
+            className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xl transition-all ${
+              profileModalTab === 'users' || profileModalTab === 'user' ? 'max-w-2xl' : 'max-w-md'
+            }`}
+          >
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-slate-700" />
@@ -3611,7 +4615,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
               </button>
             </div>
 
-            <div className="mb-4 flex gap-2 border-b border-slate-100 pb-2">
+            <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-2">
               <button
                 type="button"
                 onClick={() => setProfileModalTab('company')}
@@ -3624,20 +4628,22 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 Company Profile
               </button>
               {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileModalTab('user')
-                    setNewUserFeedback(null)
-                  }}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    profileModalTab === 'user'
-                      ? 'bg-[#2474E5] text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  + Add User
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileModalTab('user')
+                      setNewUserFeedback(null)
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      profileModalTab === 'user'
+                        ? 'bg-[#2474E5] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    + Add User
+                  </button>
+                </>
               )}
             </div>
 
@@ -3737,6 +4743,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                         logoUrl: profileDraft.logoUrl || DEFAULT_COMPANY_PROFILE.logoUrl,
                       }
                       setCompanyProfile(cleaned)
+                  upsertAppSetting('company_profile', cleaned).catch(() => {})
                       localStorage.setItem(COMPANY_PROFILE_KEY, JSON.stringify(cleaned))
                       document.title = `${cleaned.companyName} — Travel Operations`
                       setIsProfileModalOpen(false)
@@ -3748,21 +4755,494 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   </button>
                 </div>
               </>
+            ) : profileModalTab === 'users' ? (
+              <div className="space-y-3">
+
+                {userEditFeedback && (
+                  <p
+                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                      userEditFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {userEditFeedback.text}
+                  </p>
+                )}
+
+                {isLoadingUsers ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#2474E5]" />
+                    <span>Loading team users...</span>
+                  </div>
+                ) : teamUsers.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500">
+                    No team users yet. Click <strong>+ Add User</strong> to add one.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {teamUsers.map((u) => {
+                      const isEditing = editingUserEmail === u.email && editUserDraft
+                      const isRootAdmin = SUPER_ADMIN_EMAILS.includes(u.email)
+                      return (
+                        <div
+                          key={u.email}
+                          className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-slate-900">
+                                  {u.full_name || u.email}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    u.role === 'super_admin'
+                                      ? 'bg-blue-100 text-[#1D63C8]'
+                                      : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  {u.role === 'super_admin' ? 'Super Admin' : 'Staff'}
+                                </span>
+                                {u.email === normalizedUserEmail && (
+                                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    You
+                                  </span>
+                                )}
+                                {u.approved === false && (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                    Pending Approval
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] text-slate-600">
+                                {u.email}
+                                {u.contact_no ? ` • ${u.contact_no}` : ''}
+                              </p>
+                            </div>
+                            {!isEditing && (
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {u.approved === false && (
+                                  <button
+                                    type="button"
+                                    disabled={approvingUserEmail === u.email}
+                                    onClick={async () => {
+                                      setApprovingUserEmail(u.email)
+                                      setUserEditFeedback(null)
+                                      try {
+                                        const { user: saved, synced } = await updateTeamUserDetails(u.email, {
+                                          ...u,
+                                          approved: true,
+                                        })
+                                        setTeamUsersSynced(synced)
+                                        setTeamUsers((prev) =>
+                                          prev.map((row) => (row.email === u.email ? saved : row))
+                                        )
+                                        setUserEditFeedback({
+                                          type: 'success',
+                                          text: `Approved ${saved.full_name || saved.email} to sign in.`,
+                                        })
+                                      } catch (err) {
+                                        setUserEditFeedback({
+                                          type: 'error',
+                                          text: err?.message || 'Failed to approve user.',
+                                        })
+                                      } finally {
+                                        setApprovingUserEmail('')
+                                      }
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                  >
+                                    {approvingUserEmail === u.email ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <CheckCircle2 className="h-3 w-3" />
+                                    )}
+                                    <span>Approve</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setUserEditFeedback(null)
+                                    setDeletingUserEmail('')
+                                    setDeleteConfirmInput('')
+                                    setEditingUserEmail(u.email)
+                                    setEditUserDraft({
+                                      email: u.email,
+                                      given_name: u.given_name || '',
+                                      surname: u.surname || '',
+                                      contact_no: u.contact_no || '',
+                                      role: u.role || 'staff',
+                                      approved: u.approved !== false,
+                                      modules:
+                                        u.role === 'super_admin'
+                                          ? [...ALL_MODULE_IDS]
+                                          : Array.isArray(u.modules)
+                                            ? [...u.modules]
+                                            : [...ALL_MODULE_IDS],
+                                    })
+                                  }}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-[#2474E5] hover:text-[#2474E5]"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>Edit</span>
+                                </button>
+                                {!isRootAdmin && u.email !== normalizedUserEmail && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setUserEditFeedback(null)
+                                      setDeletingUserEmail(u.email)
+                                      setDeleteConfirmInput('')
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-red-600 hover:bg-red-50"
+                                    title="Delete user (2-step verification)"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    <span>Delete</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {deletingUserEmail === u.email && !isEditing && (
+                            <div className="mt-3 space-y-2 rounded-lg border border-red-200 bg-red-50/70 p-3">
+                              <p className="text-[11px] font-semibold text-red-800">
+                                Two-Step Verification: Type{' '}
+                                <code className="rounded bg-white px-1 py-0.5 font-mono text-red-700">
+                                  DELETE
+                                </code>{' '}
+                                or{' '}
+                                <code className="rounded bg-white px-1 py-0.5 font-mono text-red-700">
+                                  {u.email}
+                                </code>{' '}
+                                to permanently remove this user.
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={deleteConfirmInput}
+                                  onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                                  placeholder="Type DELETE to confirm"
+                                  className="min-w-[180px] flex-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-red-500"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isDeletingUser}
+                                  onClick={() => {
+                                    setDeletingUserEmail('')
+                                    setDeleteConfirmInput('')
+                                  }}
+                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isDeletingUser ||
+                                    !['DELETE', u.email.toLowerCase()].includes(
+                                      deleteConfirmInput.trim().toUpperCase() === 'DELETE'
+                                        ? 'DELETE'
+                                        : deleteConfirmInput.trim().toLowerCase()
+                                    )
+                                  }
+                                  onClick={async () => {
+                                    setIsDeletingUser(true)
+                                    setUserEditFeedback(null)
+                                    try {
+                                      await deleteTeamUser(u.email)
+                                      setTeamUsers((prev) =>
+                                        prev.filter((item) => item.email !== u.email)
+                                      )
+                                      setDeletingUserEmail('')
+                                      setDeleteConfirmInput('')
+                                      setUserEditFeedback({
+                                        type: 'success',
+                                        text: `Deleted user ${u.email}.`,
+                                      })
+                                    } catch (err) {
+                                      setUserEditFeedback({
+                                        type: 'error',
+                                        text: err?.message || 'Failed to delete user.',
+                                      })
+                                    } finally {
+                                      setIsDeletingUser(false)
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {isDeletingUser && <Loader2 className="h-3 w-3 animate-spin" />}
+                                  <span>Confirm Delete</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {isEditing && (
+                            <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
+                              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Given Name
+                                  <input
+                                    type="text"
+                                    value={editUserDraft.given_name}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        given_name: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Surname
+                                  <input
+                                    type="text"
+                                    value={editUserDraft.surname}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        surname: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Email ID
+                                  <input
+                                    type="email"
+                                    autoComplete="off"
+                                    value={editUserDraft.email}
+                                    disabled={isRootAdmin}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        email: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5] disabled:bg-slate-100 disabled:text-slate-500"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Contact No
+                                  <input
+                                    type="tel"
+                                    value={editUserDraft.contact_no}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        contact_no: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                  />
+                                </label>
+                              </div>
+
+                              <label className="block text-[11px] font-semibold text-slate-700">
+                                User Permission Role
+                                <select
+                                  value={editUserDraft.role}
+                                  disabled={isRootAdmin}
+                                  onChange={(e) => {
+                                    const nextRole = e.target.value
+                                    setEditUserDraft((prev) => ({
+                                      ...prev,
+                                      role: nextRole,
+                                      modules:
+                                        nextRole === 'super_admin'
+                                          ? [...ALL_MODULE_IDS]
+                                          : prev.modules,
+                                    }))
+                                  }}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5] disabled:bg-slate-100 disabled:text-slate-500"
+                                >
+                                  <option value="staff">Staff</option>
+                                  <option value="super_admin">Super Admin</option>
+                                </select>
+                              </label>
+
+                              {editUserDraft.role !== 'super_admin' && (
+                                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                                  <div className="mb-2 flex items-center justify-between">
+                                    <span className="text-[11px] font-semibold text-slate-700">
+                                      Module Access Permissions
+                                    </span>
+                                    <div className="flex items-center gap-2 text-[10px] font-semibold">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditUserDraft((prev) => ({
+                                            ...prev,
+                                            modules: [...ALL_MODULE_IDS],
+                                          }))
+                                        }
+                                        className="text-[#2474E5] hover:underline"
+                                      >
+                                        Select All
+                                      </button>
+                                      <span className="text-slate-300">|</span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditUserDraft((prev) => ({
+                                            ...prev,
+                                            modules: [],
+                                          }))
+                                        }
+                                        className="text-slate-500 hover:underline"
+                                      >
+                                        Clear
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                                    {APP_MODULES.map((mod) => {
+                                      const checked = (editUserDraft.modules || []).includes(mod.id)
+                                      return (
+                                        <label
+                                          key={mod.id}
+                                          className="flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setEditUserDraft((prev) => {
+                                                const cur = prev.modules || []
+                                                const next = cur.includes(mod.id)
+                                                  ? cur.filter((id) => id !== mod.id)
+                                                  : [...cur, mod.id]
+                                                return { ...prev, modules: next }
+                                              })
+                                            }
+                                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5] focus:ring-[#2474E5]"
+                                          />
+                                          <span className="truncate">{mod.label}</span>
+                                        </label>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {!isRootAdmin && (
+                                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={editUserDraft.approved !== false}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        approved: e.target.checked,
+                                      }))
+                                    }
+                                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5] focus:ring-[#2474E5]"
+                                  />
+                                  <span>Approved to Sign In</span>
+                                </label>
+                              )}
+
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingUserEmail('')
+                                    setEditUserDraft(null)
+                                  }}
+                                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingUserEdit}
+                                  onClick={async () => {
+                                    setIsSavingUserEdit(true)
+                                    setUserEditFeedback(null)
+                                    try {
+                                      const prevEmail = editingUserEmail
+                                      const { user: saved, synced } = await updateTeamUserDetails(prevEmail, {
+                                        email: editUserDraft.email,
+                                        given_name: editUserDraft.given_name,
+                                        surname: editUserDraft.surname,
+                                        contact_no: editUserDraft.contact_no,
+                                        role: isRootAdmin ? 'super_admin' : editUserDraft.role,
+                                        modules: editUserDraft.modules,
+                                        approved: isRootAdmin ? true : editUserDraft.approved !== false,
+                                      })
+                                      setTeamUsersSynced(synced)
+                                      setTeamUsers((prev) =>
+                                        prev.map((row) =>
+                                          row.email === prevEmail || row.email === saved.email ? saved : row
+                                        )
+                                      )
+                                      setEditingUserEmail('')
+                                      setEditUserDraft(null)
+                                      setUserEditFeedback({
+                                        type: 'success',
+                                        text: `Updated details for ${saved.full_name || saved.email}${
+                                          synced ? ' (synced).' : ' (saved locally).'
+                                        }`,
+                                      })
+                                    } catch (err) {
+                                      setUserEditFeedback({
+                                        type: 'error',
+                                        text: err?.message || 'Failed to update user permissions.',
+                                      })
+                                    } finally {
+                                      setIsSavingUserEdit(false)
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8] disabled:opacity-60"
+                                >
+                                  {isSavingUserEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                  <span>{isSavingUserEdit ? 'Saving...' : 'Save Changes'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <div className="mt-4 flex justify-end border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsProfileModalOpen(false)}
+                    className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
             ) : (
               <form
+                autoComplete="off"
                 onSubmit={async (e) => {
                   e.preventDefault()
                   setNewUserFeedback(null)
                   setIsCreatingUser(true)
                   try {
-                    await createTeamUser(newUserForm)
+                    const res = await createTeamUser(newUserForm)
+                    await loadTeamUsers()
                     const displayFullName = [newUserForm.givenName, newUserForm.surname]
                       .filter(Boolean)
                       .join(' ')
                       .trim()
                     setNewUserFeedback({
                       type: 'success',
-                      text: `User "${displayFullName || newUserForm.email.trim()}" (${newUserForm.email.trim()}) added!`,
+                      text: res?.needsEmailConfirmation
+                        ? `User "${displayFullName || newUserForm.email.trim()}" added! Check ${newUserForm.email.trim()} inbox to confirm the email (or disable Confirm Email in Supabase Auth) before signing in.`
+                        : `User "${displayFullName || newUserForm.email.trim()}" (${newUserForm.email.trim()}) added!`,
                     })
                     setNewUserForm({
                       userName: '',
@@ -3772,6 +5252,7 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                       contactNo: '',
                       password: '',
                       role: 'staff',
+                      modules: [...ALL_MODULE_IDS],
                     })
                   } catch (err) {
                     setNewUserFeedback({
@@ -3789,6 +5270,12 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   <input
                     type="email"
                     required
+                    autoComplete="off"
+                    name="add_user_email_no_autofill"
+                    readOnly
+                    onFocus={(e) => {
+                      e.currentTarget.readOnly = false
+                    }}
                     value={newUserForm.email}
                     onChange={(e) => {
                       const val = e.target.value
@@ -3845,9 +5332,12 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                 <label className="block text-xs font-semibold text-slate-700">
                   Password
                   <input
-                    type="password"
+                    type="text"
+                    style={{ WebkitTextSecurity: 'disc' }}
                     required
                     minLength={6}
+                    autoComplete="off"
+                    name="add_user_pass_field"
                     value={newUserForm.password}
                     onChange={(e) =>
                       setNewUserForm((prev) => ({ ...prev, password: e.target.value }))
@@ -3861,15 +5351,76 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
                   User Permission Role
                   <select
                     value={newUserForm.role}
-                    onChange={(e) =>
-                      setNewUserForm((prev) => ({ ...prev, role: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const nextRole = e.target.value
+                      setNewUserForm((prev) => ({
+                        ...prev,
+                        role: nextRole,
+                        modules: nextRole === 'super_admin' ? [...ALL_MODULE_IDS] : prev.modules,
+                      }))
+                    }}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
                   >
-                    <option value="staff">Staff (Cannot Delete Records)</option>
-                    <option value="super_admin">Super Admin (Full Access + Delete)</option>
+                    <option value="staff">Staff</option>
+                    <option value="super_admin">Super Admin</option>
                   </select>
                 </label>
+
+                {newUserForm.role !== 'super_admin' && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Module Access Permissions
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewUserForm((prev) => ({ ...prev, modules: [...ALL_MODULE_IDS] }))
+                          }
+                          className="text-[#2474E5] hover:underline"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setNewUserForm((prev) => ({ ...prev, modules: [] }))}
+                          className="text-slate-500 hover:underline"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                      {APP_MODULES.map((mod) => {
+                        const checked = (newUserForm.modules || []).includes(mod.id)
+                        return (
+                          <label
+                            key={mod.id}
+                            className="flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setNewUserForm((prev) => {
+                                  const cur = prev.modules || []
+                                  const next = cur.includes(mod.id)
+                                    ? cur.filter((id) => id !== mod.id)
+                                    : [...cur, mod.id]
+                                  return { ...prev, modules: next }
+                                })
+                              }
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5] focus:ring-[#2474E5]"
+                            />
+                            <span className="truncate">{mod.label}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {newUserFeedback && (
                   <p
@@ -3906,41 +5457,759 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
         </div>
       )}
 
+      {isSettingsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="flex h-[82vh] max-h-[600px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Settings className="h-5 w-5 text-[#2474E5]" />
+                <h2 className="text-base font-bold text-slate-900">Settings</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSettingsModalOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[190px_1fr]">
+              {/* Left Line-by-Line Settings Menu */}
+              <nav className="flex shrink-0 flex-col gap-1 border-b border-slate-100 bg-slate-50/70 p-3 text-xs font-semibold sm:border-b-0 sm:border-r">
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('account')}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
+                    settingsTab === 'account'
+                      ? 'bg-[#2474E5] text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <span>Account</span>
+                </button>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTab('export')}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
+                      settingsTab === 'export'
+                        ? 'bg-[#2474E5] text-white shadow-2xs'
+                        : 'text-slate-700 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <span>Export Data</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('other')}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
+                    settingsTab === 'other'
+                      ? 'bg-[#2474E5] text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <span>Other Settings</span>
+                </button>
+              </nav>
+
+              {/* Right Static Preview Pane */}
+              <div className="min-h-0 flex-1 overflow-y-auto p-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {settingsTab === 'account' && (
+                <div className="space-y-5">
+              {/* Personal Details */}
+              <form
+                autoComplete="off"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setIsSavingSelfEdit(true)
+                  setSelfEditFeedback(null)
+                  try {
+                    const prevEmail = normalizedUserEmail || userEmail
+                    const { user: saved, synced } = await updateTeamUserDetails(prevEmail, {
+                      email: selfEditDraft.email,
+                      given_name: selfEditDraft.given_name,
+                      surname: selfEditDraft.surname,
+                      contact_no: selfEditDraft.contact_no,
+                      role: isSuperAdmin ? 'super_admin' : currentDirectoryUser?.role || 'staff',
+                      modules: isSuperAdmin
+                        ? [...ALL_MODULE_IDS]
+                        : currentDirectoryUser?.modules || [...ALL_MODULE_IDS],
+                      approved: true,
+                      smtp_password: selfEditDraft.smtp_password || '',
+                    })
+                    setTeamUsersSynced(synced)
+                    setTeamUsers((prev) =>
+                      prev.map((row) =>
+                        row.email === prevEmail || row.email === saved.email ? saved : row
+                      )
+                    )
+                    if (supabase?.auth?.refreshSession) {
+                      await supabase.auth.refreshSession().catch(() => {})
+                    }
+                    setSelfEditFeedback({
+                      type: 'success',
+                      text:
+                        saved.email !== prevEmail
+                          ? 'Profile & email updated. Use your new email next time you sign in.'
+                          : 'Your details have been updated.',
+                    })
+                  } catch (err) {
+                    setSelfEditFeedback({
+                      type: 'error',
+                      text: err?.message || 'Failed to update your details.',
+                    })
+                  } finally {
+                    setIsSavingSelfEdit(false)
+                  }
+                }}
+                className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4"
+              >
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  My Profile Details
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    First Name
+                    <input
+                      type="text"
+                      required
+                      value={selfEditDraft.given_name}
+                      onChange={(e) =>
+                        setSelfEditDraft((prev) => ({ ...prev, given_name: e.target.value }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Last Name
+                    <input
+                      type="text"
+                      value={selfEditDraft.surname}
+                      onChange={(e) =>
+                        setSelfEditDraft((prev) => ({ ...prev, surname: e.target.value }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Mobile Number
+                    <input
+                      type="tel"
+                      value={selfEditDraft.contact_no}
+                      onChange={(e) =>
+                        setSelfEditDraft((prev) => ({ ...prev, contact_no: e.target.value }))
+                      }
+                      placeholder="+91 98765 43210"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Email ID
+                    <input
+                      type="email"
+                      required
+                      autoComplete="off"
+                      value={selfEditDraft.email}
+                      onChange={(e) =>
+                        setSelfEditDraft((prev) => ({ ...prev, email: e.target.value }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                </div>
+
+                {selfEditFeedback && (
+                  <p
+                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                      selfEditFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {selfEditFeedback.text}
+                  </p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={isSavingSelfEdit}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8] disabled:opacity-60"
+                  >
+                    {isSavingSelfEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{isSavingSelfEdit ? 'Saving...' : 'Save Details'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Change Password via Email OTP */}
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Change Password (Email OTP)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Verify your identity with a 6-digit OTP sent to{' '}
+                      <span className="font-semibold text-slate-700">
+                        {currentDirectoryUser?.email || userEmail}
+                      </span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSendingOtp}
+                    onClick={async () => {
+                      setIsSendingOtp(true)
+                      setOtpFeedback(null)
+                      try {
+                        await sendPasswordChangeOtp()
+                        setOtpSent(true)
+                        setOtpFeedback({
+                          type: 'success',
+                          text: '6-digit OTP sent to your email. Please check your inbox.',
+                        })
+                      } catch (err) {
+                        setOtpFeedback({
+                          type: 'error',
+                          text: err?.message || 'Failed to send OTP.',
+                        })
+                      } finally {
+                        setIsSendingOtp(false)
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#2474E5] bg-white px-3 py-1.5 text-xs font-bold text-[#2474E5] hover:bg-blue-50 disabled:opacity-60"
+                  >
+                    {isSendingOtp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{otpSent ? 'Resend OTP' : 'Send OTP'}</span>
+                  </button>
+                </div>
+
+                {otpSent && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      if (otpNewPassword !== otpConfirmPassword) {
+                        setOtpFeedback({ type: 'error', text: 'Passwords do not match.' })
+                        return
+                      }
+                      setIsVerifyingOtp(true)
+                      setOtpFeedback(null)
+                      try {
+                        await verifyPasswordChangeOtp(otpCode, otpNewPassword)
+                        setOtpFeedback({
+                          type: 'success',
+                          text: 'Password updated successfully!',
+                        })
+                        setOtpCode('')
+                        setOtpNewPassword('')
+                        setOtpConfirmPassword('')
+                        setOtpSent(false)
+                      } catch (err) {
+                        setOtpFeedback({
+                          type: 'error',
+                          text: err?.message || 'Invalid OTP or failed to update password.',
+                        })
+                      } finally {
+                        setIsVerifyingOtp(false)
+                      }
+                    }}
+                    className="space-y-2.5 pt-1"
+                  >
+                    <label className="block text-xs font-semibold text-slate-700">
+                      6-Digit OTP Code
+                      <input
+                        type="text"
+                        required
+                        maxLength={6}
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Enter 6-digit OTP"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm tracking-widest text-slate-900 outline-none focus:border-[#2474E5]"
+                      />
+                    </label>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        New Password
+                        <input
+                          type="text"
+                          style={{ WebkitTextSecurity: 'disc' }}
+                          required
+                          minLength={6}
+                          autoComplete="off"
+                          value={otpNewPassword}
+                          onChange={(e) => setOtpNewPassword(e.target.value)}
+                          placeholder="Min 6 characters"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Confirm Password
+                        <input
+                          type="text"
+                          style={{ WebkitTextSecurity: 'disc' }}
+                          required
+                          minLength={6}
+                          autoComplete="off"
+                          value={otpConfirmPassword}
+                          onChange={(e) => setOtpConfirmPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={isVerifyingOtp}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+                      >
+                        {isVerifyingOtp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>{isVerifyingOtp ? 'Updating...' : 'Verify & Change Password'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {otpFeedback && (
+                  <p
+                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                      otpFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {otpFeedback.text}
+                  </p>
+                )}
+              </div>
+            </div>
+            )}
+
+            {settingsTab === 'export' && isSuperAdmin && (() => {
+              const downloadFile = (filename, content, mime = 'text/csv;charset=utf-8;') => {
+                const blob = new Blob([content], { type: mime })
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = filename
+                document.body.appendChild(a)
+                a.click()
+                a.remove()
+                URL.revokeObjectURL(url)
+              }
+              const toCsv = (rows, columns) => {
+                const escCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+                const header = columns.map((c) => escCell(c.label)).join(',')
+                const body = rows.map((r) => columns.map((c) => escCell(r?.[c.key])).join(',')).join('\n')
+                return `${header}\n${body}`
+              }
+              const downloadXlsxSheets = async (filename, sheets) => {
+                try {
+                  const resp = await apiFetch('/api/export/sheets-xlsx', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ filename, sheets }),
+                  })
+                  if (!resp.ok) {
+                    const errJson = await resp.json().catch(() => ({}))
+                    throw new Error(errJson.detail || 'Excel export failed.')
+                  }
+                  const blob = await resp.blob()
+                  const url = URL.createObjectURL(blob)
+                  const a = document.createElement('a')
+                  a.href = url
+                  a.download = filename
+                  document.body.appendChild(a)
+                  a.click()
+                  a.remove()
+                  URL.revokeObjectURL(url)
+                  showToast(`${filename} downloaded.`)
+                } catch (err) {
+                  showToast(err?.message || 'Excel export failed.', 'error')
+                }
+              }
+              const customerCols = [
+                { key: 'title', label: 'Title' },
+                { key: 'first_name', label: 'First Name' },
+                { key: 'last_name', label: 'Last Name' },
+                { key: 'passport_number', label: 'Passport Number' },
+                { key: 'nationality', label: 'Nationality' },
+                { key: 'date_of_birth', label: 'DOB' },
+                { key: 'issue_date', label: 'Issue Date' },
+                { key: 'expiry_date', label: 'Expiry Date' },
+                { key: 'phone_number', label: 'Phone' },
+                { key: 'email_address', label: 'Email' },
+                { key: 'company_name', label: 'Company' },
+                { key: 'address', label: 'Address' },
+              ]
+              const visaCols = [
+                { key: 'application_number', label: 'App No' },
+                { key: 'customer_name', label: 'Customer Name' },
+                { key: 'customer_email', label: 'Email' },
+                { key: 'passport_number', label: 'Passport Number' },
+                { key: 'country', label: 'Country' },
+                { key: 'visa_type', label: 'Visa Type' },
+                { key: 'visa_number', label: 'Visa Number' },
+                { key: 'status', label: 'Status' },
+                { key: 'issue_date', label: 'Issue Date' },
+                { key: 'expiry_date', label: 'Expiry Date' },
+                { key: 'notes', label: 'Remarks' },
+              ]
+              const airTicketCols = [
+                { key: 'passenger_name', label: 'Passenger Name' },
+                { key: 'flight_number', label: 'Flight No' },
+                { key: 'pnr', label: 'PNR' },
+                { key: 'travel_from', label: 'From' },
+                { key: 'travel_to', label: 'To' },
+                { key: 'travel_date', label: 'Travel Date' },
+                { key: 'departure_time', label: 'Departure' },
+                { key: 'arrival_time', label: 'Arrival' },
+                { key: 'return_date', label: 'Return Date' },
+                { key: 'return_flight_number', label: 'Return Flight' },
+                { key: 'trip_type', label: 'Trip Type' },
+                { key: 'issue_from', label: 'Issued Platform' },
+              ]
+              const tourCols = [
+                { key: 'passenger_name', label: 'Guest Name' },
+                { key: 'tour_name', label: 'Tour Name' },
+                { key: 'destination', label: 'Destination' },
+                { key: 'tour_date', label: 'Start Date' },
+                { key: 'end_date', label: 'End Date' },
+                { key: 'notes', label: 'Notes' },
+              ]
+              const hotelCols = [
+                { key: 'passenger_name', label: 'Guest Name' },
+                { key: 'hotel_name', label: 'Hotel Name' },
+                { key: 'city', label: 'City' },
+                { key: 'checkin_date', label: 'Check-In' },
+                { key: 'checkout_date', label: 'Check-Out' },
+                { key: 'booking_ref', label: 'Booking Ref' },
+              ]
+              const exportCards = [
+                {
+                  title: 'Customer Details',
+                  count: confirmedRecords.length,
+                  onCsv: () => {
+                    downloadFile('Gowithus_Customers.csv', toCsv(confirmedRecords, customerCols))
+                    showToast('Customer Details CSV downloaded.')
+                  },
+                  onExcel: () => handleDownloadExcel(confirmedRecords),
+                },
+                {
+                  title: 'Visa Records',
+                  count: visaRecords.length,
+                  onCsv: () => {
+                    downloadFile('Gowithus_Visa_Records.csv', toCsv(visaRecords, visaCols))
+                    showToast('Visa Records CSV downloaded.')
+                  },
+                  onExcel: () =>
+                    downloadXlsxSheets('Gowithus_Visa_Records.xlsx', [
+                      { name: 'Visa Records', columns: visaCols, rows: visaRecords },
+                    ]),
+                },
+                {
+                  title: 'Air Ticket Schedules',
+                  count: travelEvents.length,
+                  onCsv: () => {
+                    downloadFile('Gowithus_Air_Tickets.csv', toCsv(travelEvents, airTicketCols))
+                    showToast('Air Ticket Schedules CSV downloaded.')
+                  },
+                  onExcel: () =>
+                    downloadXlsxSheets('Gowithus_Air_Tickets.xlsx', [
+                      { name: 'Air Tickets', columns: airTicketCols, rows: travelEvents },
+                    ]),
+                },
+                {
+                  title: 'Tour Calendar',
+                  count: tourEvents.length,
+                  onCsv: () => {
+                    downloadFile('Gowithus_Tour_Calendar.csv', toCsv(tourEvents, tourCols))
+                    showToast('Tour Calendar CSV downloaded.')
+                  },
+                  onExcel: () =>
+                    downloadXlsxSheets('Gowithus_Tour_Calendar.xlsx', [
+                      { name: 'Tour Calendar', columns: tourCols, rows: tourEvents },
+                    ]),
+                },
+                {
+                  title: 'Hotel Bookings',
+                  count: hotelEvents.length,
+                  onCsv: () => {
+                    downloadFile('Gowithus_Hotel_Bookings.csv', toCsv(hotelEvents, hotelCols))
+                    showToast('Hotel Bookings CSV downloaded.')
+                  },
+                  onExcel: () =>
+                    downloadXlsxSheets('Gowithus_Hotel_Bookings.xlsx', [
+                      { name: 'Hotel Bookings', columns: hotelCols, rows: hotelEvents },
+                    ]),
+                },
+              ]
+              return (
+                <div className="mt-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#1D63C8]">
+                        Full Database Export (Admin Only)
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        Download all modules together in Excel or JSON, or export individual modules below.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadXlsxSheets(
+                            `Gowithus_Full_Backup_${new Date().toISOString().slice(0, 10)}.xlsx`,
+                            [
+                              { name: 'Customers', columns: customerCols, rows: confirmedRecords },
+                              { name: 'Visa Records', columns: visaCols, rows: visaRecords },
+                              { name: 'Air Tickets', columns: airTicketCols, rows: travelEvents },
+                              { name: 'Tour Calendar', columns: tourCols, rows: tourEvents },
+                              { name: 'Hotel Bookings', columns: hotelCols, rows: hotelEvents },
+                            ]
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        <span>Export All (Excel .xlsx)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const bundle = {
+                            exported_at: new Date().toISOString(),
+                            customers: confirmedRecords,
+                            visa_records: visaRecords,
+                            air_tickets: travelEvents,
+                            tour_calendar: tourEvents,
+                            hotel_bookings: hotelEvents,
+                          }
+                          downloadFile(
+                            `Gowithus_Full_Backup_${new Date().toISOString().slice(0, 10)}.json`,
+                            JSON.stringify(bundle, null, 2),
+                            'application/json;charset=utf-8;'
+                          )
+                          showToast('Full backup JSON downloaded.')
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1D63C8]"
+                      >
+                        <span>Export All (JSON)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {exportCards.map((card) => (
+                      <div
+                        key={card.title}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3"
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">{card.title}</p>
+                          <p className="text-[11px] text-slate-500">{card.count} record(s)</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {card.onExcel && (
+                            <button
+                              type="button"
+                              onClick={card.onExcel}
+                              disabled={card.count === 0}
+                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              Excel (.xlsx)
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={card.onCsv}
+                            disabled={card.count === 0}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            Export CSV
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
+
+            {settingsTab === 'other' && (
+              <div className="mt-4 space-y-4">
+                {isSuperAdmin ? (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Admin Preferences
+                    </h3>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Default Landing Module
+                      <select
+                        value={userSettingsPrefs.defaultTab || 'dashboard'}
+                        onChange={(e) => {
+                          const next = { ...userSettingsPrefs, defaultTab: e.target.value }
+                          setUserSettingsPrefs(next)
+                          try {
+                            localStorage.setItem(
+                              getUserStorageKey(userId, 'gowithus_user_prefs_v1'),
+                              JSON.stringify(next)
+                            )
+                          } catch {}
+                          showToast('Default landing page updated.')
+                        }}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                      >
+                        {APP_MODULES.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700">
+                      <span>Auto Live Flight Timing Checks</span>
+                      <input
+                        type="checkbox"
+                        checked={userSettingsPrefs.autoLiveFlightCheck !== false}
+                        onChange={(e) => {
+                          const next = { ...userSettingsPrefs, autoLiveFlightCheck: e.target.checked }
+                          setUserSettingsPrefs(next)
+                          try {
+                            localStorage.setItem(
+                              getUserStorageKey(userId, 'gowithus_user_prefs_v1'),
+                              JSON.stringify(next)
+                            )
+                          } catch {}
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#2474E5]"
+                      />
+                    </label>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-800">
+                          Team &amp; Company Management
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Manage staff accounts, roles, and module permissions.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSettingsModalOpen(false)
+                          setProfileDraft(companyProfile)
+                          setProfileModalTab('users')
+                          loadTeamUsers()
+                          setIsProfileModalOpen(true)
+                        }}
+                        className="rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8]"
+                      >
+                        Open Team Access
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      User Preferences
+                    </h3>
+
+                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700">
+                      <span>Show Flight &amp; Boarding Alerts</span>
+                      <input
+                        type="checkbox"
+                        checked={userSettingsPrefs.showFlightNotifications !== false}
+                        onChange={(e) => {
+                          const next = {
+                            ...userSettingsPrefs,
+                            showFlightNotifications: e.target.checked,
+                          }
+                          setUserSettingsPrefs(next)
+                          try {
+                            localStorage.setItem(
+                              getUserStorageKey(userId, 'gowithus_user_prefs_v1'),
+                              JSON.stringify(next)
+                            )
+                          } catch {}
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#2474E5]"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-800">Sync Latest Records</p>
+                        <p className="text-[11px] text-slate-500">
+                          Refresh your workspace data from the server.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Refresh Sync
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Compact Mobile Bottom Navigation Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 backdrop-blur-xs lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-xs lg:hidden">
+        {canAccessModule('dashboard') && (
         <button
           type="button"
           onClick={() => setActiveTab('dashboard')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
             activeTab === 'dashboard' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <LayoutDashboard className="h-4 w-4" />
           <span>Dashboard</span>
         </button>
+        )}
+        {canAccessModule('customers') && (
         <button
           type="button"
           onClick={() => setActiveTab('customers')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
             activeTab === 'customers' || activeTab === 'upload' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <Database className="h-4 w-4" />
           <span>Customers</span>
         </button>
+        )}
+        {canAccessModule('travel') && (
         <button
           type="button"
           onClick={() => {
             setInitialViewingTravel(null)
             setActiveTab('travel')
           }}
-          className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
             activeTab === 'plan' || activeTab === 'travel' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <CalendarDays className="h-4 w-4" />
           <span>Air Ticket</span>
         </button>
+        )}
+        {canAccessModule('visa') && (
         <button
           type="button"
           onClick={() => {
@@ -3950,13 +6219,14 @@ function PassportDashboard({ userId, userEmail = '', userName = '', userRole = '
             setVisaResetKey((k) => k + 1)
             setActiveTab('visa')
           }}
-          className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
             activeTab === 'visa' || activeTab === 'visa_stage' ? 'text-slate-900' : 'text-slate-500'
           }`}
         >
           <FileBadge2 className="h-4 w-4" />
           <span>Visa</span>
         </button>
+        )}
       </nav>
     </div>
   )
@@ -3973,11 +6243,27 @@ export default function App() {
       return undefined
     }
 
+    const isPendingApprovalUser = (nextSession) => {
+      const user = nextSession?.user
+      if (!user) return false
+      const email = (user.email || '').trim().toLowerCase()
+      if (SUPER_ADMIN_EMAILS.includes(email)) return false
+      return user.user_metadata?.approved === false
+    }
+
     let active = true
     supabase.auth.getSession()
-      .then(({ data, error }) => {
+      .then(async ({ data, error }) => {
         if (!active) return
         if (error) setAuthError(error.message)
+        if (isPendingApprovalUser(data.session)) {
+          await supabase.auth.signOut().catch(() => {})
+          if (!active) return
+          setSession(null)
+          setAuthError('Your account is pending Admin approval.')
+          setAuthLoading(false)
+          return
+        }
         setSession(data.session)
         setAuthLoading(false)
       })
@@ -3989,10 +6275,18 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
       if (!active) return
+      if (isPendingApprovalUser(nextSession)) {
+        await supabase.auth.signOut().catch(() => {})
+        if (!active) return
+        setSession(null)
+        setAuthError('Your account is pending Admin approval.')
+        setAuthLoading(false)
+        return
+      }
       setSession(nextSession)
-      setAuthError('')
+      if (nextSession) setAuthError('')
       setAuthLoading(false)
     })
 
@@ -4004,8 +6298,25 @@ export default function App() {
 
   const handleSignIn = async (email, password) => {
     if (!supabase) return
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) setAuthError(error.message)
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) {
+      setAuthError(error.message)
+      return
+    }
+    const signedEmail = (data?.user?.email || '').trim().toLowerCase()
+    if (!SUPER_ADMIN_EMAILS.includes(signedEmail) && data?.user?.user_metadata?.approved === false) {
+      await supabase.auth.signOut().catch(() => {})
+      setSession(null)
+      setAuthError('Your account is pending Admin approval.')
+      return
+    }
+    if (!data?.user?.user_metadata?.smtp?.password && password) {
+      apiFetch('/api/auth/sync-smtp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      }).catch(() => {})
+    }
   }
 
   if (!isSupabaseConfigured) {
@@ -4035,6 +6346,7 @@ export default function App() {
         (session.user.email ? session.user.email.split('@')[0] : 'User')
       }
       userRole={session.user.user_metadata?.role || ''}
+      userModules={session.user.user_metadata?.modules || null}
     />
   )
 }

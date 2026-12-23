@@ -11,6 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { apiFetch } from '../lib/supabase'
+import { renderPdfToImages } from '../lib/pdfPreview'
 
 function dataUrlToBlob(dataUrl) {
   const [header, b64] = dataUrl.split(',')
@@ -36,6 +37,7 @@ export default function DocumentViewer({
   const [zoom, setZoom] = useState(1)
   const [rotation, setRotation] = useState(0)
   const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [moveMode, setMoveMode] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [isLoadingPages, setIsLoadingPages] = useState(false)
   const dragStartRef = useRef({ x: 0, y: 0 })
@@ -45,6 +47,7 @@ export default function DocumentViewer({
     setZoom(1)
     setRotation(0)
     setPan({ x: 0, y: 0 })
+    setMoveMode(false)
 
     if (Array.isArray(initialPages) && initialPages.length > 0) {
       setPages(initialPages)
@@ -63,22 +66,20 @@ export default function DocumentViewer({
       const loadPdfPages = async () => {
         setIsLoadingPages(true)
         try {
+          const clientPages = await renderPdfToImages(url).catch(() => [])
+          if (!cancelled && clientPages.length > 0) {
+            setPages(clientPages)
+            return
+          }
           const blob = url.startsWith('data:')
             ? dataUrlToBlob(url)
             : await (await fetch(url)).blob()
           const formData = new FormData()
           formData.append('file', blob, filename || 'document.pdf')
-          formData.append('page_index', '0')
-          formData.append('rotation', '0')
-          formData.append('auto_orient', 'true')
-          formData.append('enhance', 'false')
-          formData.append('scan_all_pages', 'true')
-          const resp = await apiFetch('/api/scan', { method: 'POST', body: formData })
+          const resp = await apiFetch('/api/pdf-preview', { method: 'POST', body: formData })
           if (!resp.ok || cancelled) return
           const data = await resp.json()
-          const raw = Array.isArray(data?.page_previews) ? data.page_previews : []
-          const res = Array.isArray(data?.results) ? data.results : []
-          const list = raw.length > 0 ? raw : res
+          const list = Array.isArray(data?.pages) ? data.pages : []
           if (!cancelled && list.length > 0) {
             setPages(list)
           }
@@ -105,15 +106,19 @@ export default function DocumentViewer({
       {(activeImgSrc || totalPages > 0) && (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]">
           <div className="flex items-center gap-1">
-            {zoom > 1 && (
-              <span
-                className="inline-flex items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#2474E5]"
-                title="Drag image to move"
-              >
-                <Move className="h-3 w-3" />
-                <span>Drag</span>
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => setMoveMode((m) => !m)}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-semibold transition ${
+                moveMode || zoom > 1
+                  ? 'bg-blue-50 text-[#2474E5] ring-1 ring-blue-200'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+              title="Move / Drag Cursor"
+            >
+              <Move className="h-3.5 w-3.5" />
+              <span>Move</span>
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -219,12 +224,12 @@ export default function DocumentViewer({
           })
         }}
         onMouseDown={(e) => {
-          if (zoom <= 1 || !activeImgSrc) return
+          if ((!moveMode && zoom <= 1) || !activeImgSrc) return
           setIsDragging(true)
           dragStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }
         }}
         onMouseMove={(e) => {
-          if (!isDragging || zoom <= 1) return
+          if (!isDragging || (!moveMode && zoom <= 1)) return
           setPan({
             x: e.clientX - dragStartRef.current.x,
             y: e.clientY - dragStartRef.current.y,
@@ -233,7 +238,7 @@ export default function DocumentViewer({
         onMouseUp={() => setIsDragging(false)}
         onMouseLeave={() => setIsDragging(false)}
         className={`relative flex ${heightClass} w-full items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 select-none ${
-          zoom > 1
+          moveMode || zoom > 1
             ? isDragging
               ? 'cursor-grabbing'
               : 'cursor-grab'

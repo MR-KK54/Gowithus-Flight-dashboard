@@ -105,6 +105,7 @@ export default function NewCustomerSection({
   const [panNumber, setPanNumber] = useState(seed.pan_number || seed.panNumber || '')
   const [gstNumber, setGstNumber] = useState(seed.gst_number || seed.gstNumber || '')
   const [remarks, setRemarks] = useState(seed.remarks || '')
+  const [isDomesticNoPassport, setIsDomesticNoPassport] = useState(Boolean(seed.is_domestic))
 
   // Photo & Passport Document with Scan + Multi-Page + Zoom
   const seedPassportDoc = seed.passport_preview || seed.passportDocDataUrl || ''
@@ -181,6 +182,17 @@ export default function NewCustomerSection({
     setPanNumber(editingRecord.pan_number || '')
     setGstNumber(editingRecord.gst_number || '')
     setRemarks(editingRecord.remarks || '')
+    const editIsDomestic = Boolean(
+      editingRecord.is_domestic ||
+        (!editingRecord.passport_number &&
+          !editingRecord.passport_preview &&
+          !(editingRecord.passport_pages || []).length &&
+          (editingRecord.remarks || '').toLowerCase().includes('domestic'))
+    )
+    setIsDomesticNoPassport(editIsDomestic)
+    if (editIsDomestic) {
+      setActiveSubTab('other')
+    }
     const pDoc = editingRecord.passport_preview || ''
     const savedPages = Array.isArray(editingRecord.passport_pages) ? editingRecord.passport_pages : []
     setPassportDocDataUrl(pDoc)
@@ -721,6 +733,7 @@ export default function NewCustomerSection({
       pan_number: panNumber.trim().toUpperCase(),
       gst_number: gstNumber.trim().toUpperCase(),
       remarks: remarks.trim(),
+      is_domestic: isDomesticNoPassport,
       familyRole: familyRole || '',
       familyHeadId: familyRole === 'Head' ? id : familyHeadId || '',
       familyHeadName:
@@ -1396,19 +1409,7 @@ export default function NewCustomerSection({
                 <label className="text-xs font-medium text-slate-600 sm:col-span-3">
                   Phone
                 </label>
-                <div className="grid grid-cols-1 gap-2 sm:col-span-9 sm:grid-cols-2">
-                  <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-[#2474E5]">
-                    <span className="border-r border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-500">
-                      +91
-                    </span>
-                    <input
-                      type="tel"
-                      value={workPhone}
-                      onChange={(e) => setWorkPhone(e.target.value)}
-                      placeholder="Work Phone"
-                      className="w-full px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none"
-                    />
-                  </div>
+                <div className="sm:col-span-9">
                   <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-[#2474E5]">
                     <span className="border-r border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-500">
                       +91
@@ -1428,6 +1429,7 @@ export default function NewCustomerSection({
             {/* Sub-Tabs: Passport Information | Address | Other Details */}
             <div className="border-b border-slate-200 pt-1">
           <div className="flex flex-wrap gap-6 text-xs font-semibold">
+            {!isDomesticNoPassport && (
             <button
               type="button"
               onClick={() => setActiveSubTab('passport')}
@@ -1439,6 +1441,7 @@ export default function NewCustomerSection({
             >
               Passport Information
             </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveSubTab('address')}
@@ -1476,7 +1479,7 @@ export default function NewCustomerSection({
                   type="text"
                   value={passportNumber}
                   onChange={(e) => setPassportNumber(e.target.value.toUpperCase())}
-                  placeholder="e.g. X5762989"
+                  placeholder="Passport Number"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#2474E5] focus:outline-none"
                 />
               </div>
