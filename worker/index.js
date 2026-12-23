@@ -399,10 +399,40 @@ export default {
     }
 
     if (url.pathname.startsWith('/api/')) {
+      const backendBase = (env.BACKEND_URL || '').trim().replace(/\/+$/, '')
+      if (backendBase) {
+        try {
+          const targetUrl = `${backendBase}${url.pathname}${url.search}`
+          const proxyHeaders = new Headers(request.headers)
+          proxyHeaders.delete('host')
+          const upstreamRes = await fetch(targetUrl, {
+            method: request.method,
+            headers: proxyHeaders,
+            body:
+              request.method !== 'GET' && request.method !== 'HEAD'
+                ? request.body
+                : undefined,
+            redirect: 'follow',
+          })
+          return new Response(upstreamRes.body, {
+            status: upstreamRes.status,
+            statusText: upstreamRes.statusText,
+            headers: upstreamRes.headers,
+          })
+        } catch (err) {
+          return jsonResponse(
+            {
+              detail: `Failed to reach Python backend (${err?.message || 'upstream error'}).`,
+            },
+            502,
+          )
+        }
+      }
+
       return jsonResponse(
         {
           detail:
-            'This endpoint requires the local Python backend (OCR scanning / DOCX-Excel export / Gmail SMTP cannot run inside Cloudflare Workers static runtime).',
+            'Backend URL not configured. Set BACKEND_URL in Cloudflare Workers to your live Python FastAPI server.',
         },
         501,
       )
