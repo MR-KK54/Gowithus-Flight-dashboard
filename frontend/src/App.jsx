@@ -1839,17 +1839,15 @@ function PassportDashboard({
     if (isSuperAdmin) {
       for (const u of teamUsers) {
         if (u.approved === false) {
+          const notifId = `pending-user-${u.email}`
           list.push({
-            id: `pending-user-${u.email}`,
+            id: notifId,
             moduleLabel: 'Team Access',
-            title: 'New Staff Registration',
-            message: `${u.full_name || u.email} (${u.email}) is waiting for Admin approval.`,
-            receivedAt: getNotifReceivedAt(`pending-user-${u.email}`),
+            title: 'Pending Approval',
+            message: `${u.full_name || u.email} (${u.email}${u.contact_no ? ` • ${u.contact_no}` : ''}) is waiting for Admin approval.`,
+            receivedAt: getNotifReceivedAt(notifId),
             actionLabel: 'Approve',
             onAction: () => {
-              setDismissedNotifIds((prev) =>
-                prev.includes(`pending-user-${u.email}`) ? prev : [...prev, `pending-user-${u.email}`]
-              )
               setIsNotificationOpen(false)
               setProfileDraft(companyProfile)
               setProfileModalTab('users')
@@ -1859,6 +1857,36 @@ function PassportDashboard({
               setEditUserDraft(null)
               loadTeamUsers()
               setIsProfileModalOpen(true)
+            },
+            onApprove: async () => {
+              try {
+                const { user: saved, synced } = await updateTeamUserDetails(u.email, {
+                  ...u,
+                  approved: true,
+                })
+                setTeamUsersSynced(synced)
+                setTeamUsers((prev) =>
+                  prev.map((row) => (row.email === u.email ? saved : row))
+                )
+                setDismissedNotifIds((prev) =>
+                  prev.includes(notifId) ? prev : [...prev, notifId]
+                )
+                showToast(`Approved ${saved.full_name || saved.email}.`)
+              } catch (err) {
+                showToast(err?.message || 'Failed to approve user.', 'error')
+              }
+            },
+            onDecline: async () => {
+              try {
+                await deleteTeamUser(u.email)
+                setTeamUsers((prev) => prev.filter((row) => row.email !== u.email))
+                setDismissedNotifIds((prev) =>
+                  prev.includes(notifId) ? prev : [...prev, notifId]
+                )
+                showToast(`Declined registration for ${u.full_name || u.email}.`)
+              } catch (err) {
+                showToast(err?.message || 'Failed to decline user.', 'error')
+              }
             },
           })
         }
@@ -2596,6 +2624,30 @@ function PassportDashboard({
                                   </p>
                                 )}
                               </button>
+                              {(item.onApprove || item.onDecline) && (
+                                <div className="mt-2 flex items-center gap-2">
+                                  {item.onApprove && (
+                                    <button
+                                      type="button"
+                                      onClick={item.onApprove}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-emerald-700"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      <span>Approve</span>
+                                    </button>
+                                  )}
+                                  {item.onDecline && (
+                                    <button
+                                      type="button"
+                                      onClick={item.onDecline}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-red-700"
+                                    >
+                                      <X className="h-3 w-3" />
+                                      <span>Decline</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </>
