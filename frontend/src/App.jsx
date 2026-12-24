@@ -479,11 +479,43 @@ function PassportDashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, isSuperAdmin, allowedModules.join(',')])
 
+  const isHistoryNavRef = useRef(false)
+  const hasInitializedHashRef = useRef(false)
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      try {
+        const hashTab = window.location.hash.replace(/^#\/?/, '').trim()
+        if (hashTab && VALID_TABS.has(hashTab) && canAccessTab(hashTab)) {
+          isHistoryNavRef.current = true
+          setActiveTab((prev) => (prev === hashTab ? prev : hashTab))
+        }
+      } catch {
+        // Ignore history errors
+      }
+    }
+    window.addEventListener('popstate', syncFromHash)
+    window.addEventListener('hashchange', syncFromHash)
+    return () => {
+      window.removeEventListener('popstate', syncFromHash)
+      window.removeEventListener('hashchange', syncFromHash)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuperAdmin, allowedModules.join(',')])
+
   useEffect(() => {
     try {
       sessionStorage.setItem(`gowithus_active_tab_${userId}`, activeTab)
-      if (window.location.hash !== `#/${activeTab}`) {
-        window.history.replaceState(null, '', `#/${activeTab}`)
+      const targetHash = `#/${activeTab}`
+      if (!hasInitializedHashRef.current) {
+        hasInitializedHashRef.current = true
+        if (window.location.hash !== targetHash) {
+          window.history.replaceState({ tab: activeTab }, '', targetHash)
+        }
+      } else if (isHistoryNavRef.current) {
+        isHistoryNavRef.current = false
+      } else if (window.location.hash !== targetHash) {
+        window.history.pushState({ tab: activeTab }, '', targetHash)
       }
     } catch {
       // Ignore storage/history errors
