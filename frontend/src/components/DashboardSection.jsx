@@ -565,7 +565,7 @@ export default function DashboardSection({
               <div className="flex min-w-0 items-center gap-2">
                 <CalendarDays className="h-4 w-4 shrink-0 text-[#2474E5]" />
                 <h3 className="truncate text-sm font-bold text-slate-800">
-                  Travel Calendar
+                  Air Ticket
                 </h3>
                 <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2474E5]">
                   Within 7 Days
@@ -611,13 +611,11 @@ export default function DashboardSection({
             </div>
 
             {(() => {
-              const changedTrips = analytics.upcomingTrips.filter((ev) =>
-                Boolean(liveFlightMap[ev.id]?.changed)
-              )
-              return changedTrips.length === 0 ? (
+              const tripsWithin7Days = analytics.upcomingTrips
+              return tripsWithin7Days.length === 0 ? (
                 <div className="py-8 text-center">
                   <p className="text-xs text-slate-400">
-                    No flight date or time changes detected.
+                    No flights scheduled within the next 7 days.
                   </p>
                   <button
                     type="button"
@@ -625,12 +623,12 @@ export default function DashboardSection({
                     className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#2474E5] hover:underline"
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
-                    <span>Open Travel Calendar</span>
+                    <span>Open Air Ticket</span>
                   </button>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {changedTrips.map((ev) => {
+                <div className="max-h-64 space-y-2 overflow-y-auto">
+                  {tripsWithin7Days.map((ev) => {
                   const live = liveFlightMap[ev.id]
                   const baseId = String(ev.id).replace(/-return$/, '')
                   const alertKey = live?.changed ? `${baseId}:${live.message || ''}` : ''
