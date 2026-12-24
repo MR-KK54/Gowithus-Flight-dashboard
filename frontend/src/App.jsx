@@ -2741,7 +2741,7 @@ function PassportDashboard({
             </div>
           </div>
 
-          <div className="relative flex items-center gap-2">
+          <div className="relative flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => {
@@ -2751,12 +2751,14 @@ function PassportDashboard({
                 setIsLeaveModalOpen(true)
               }}
               title="Leave Request & Permission"
-              className="relative hidden items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-white/10 sm:flex"
+              className="group relative inline-flex items-center gap-2 rounded-full border border-sky-400/35 bg-gradient-to-r from-[#2474E5]/30 via-sky-500/20 to-indigo-500/20 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:border-sky-300/70 hover:from-[#2474E5]/45 hover:to-indigo-500/35"
             >
-              <CalendarClock className="h-3.5 w-3.5 text-sky-300" />
-              <span>Leave &amp; Permission</span>
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-400/20 text-sky-300 transition group-hover:bg-sky-400/30 group-hover:text-white">
+                <CalendarClock className="h-3 w-3" />
+              </span>
+              <span className="hidden tracking-wide sm:inline">Leave &amp; Permission</span>
               {isSuperAdmin && leaveRequests.filter((r) => r.status === 'pending').length > 0 && (
-                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
+                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white shadow-xs">
                   {leaveRequests.filter((r) => r.status === 'pending').length}
                 </span>
               )}
