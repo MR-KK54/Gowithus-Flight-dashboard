@@ -1958,6 +1958,38 @@ function PassportDashboard({
               }
             },
           })
+        } else if (!SUPER_ADMIN_EMAILS.includes(u.email)) {
+          const notifId = `approved-user-${u.email}`
+          list.push({
+            id: notifId,
+            moduleLabel: 'User Approval',
+            title: 'Approved',
+            message: `${u.full_name || u.email} (${u.email}${u.contact_no ? ` • ${u.contact_no}` : ''}) — Approved access.`,
+            receivedAt: u.updated_at
+              ? new Date(u.updated_at).toLocaleString('en-IN', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : getNotifReceivedAt(notifId),
+            actionLabel: 'View Details',
+            onAction: () => {
+              setIsNotificationOpen(false)
+              setSettingsTab('users')
+              setNewUserFeedback(null)
+              setUserEditFeedback(null)
+              setEditingUserEmail(u.email)
+              setEditUserDraft({
+                ...u,
+                modules: Array.isArray(u.modules) ? [...u.modules] : [...ALL_MODULE_IDS],
+                approved: u.approved !== false,
+              })
+              loadTeamUsers()
+              setIsSettingsModalOpen(true)
+            },
+          })
         }
       }
     }
