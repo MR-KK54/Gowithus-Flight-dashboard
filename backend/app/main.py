@@ -63,6 +63,69 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
+_AUTH_RATE_BUCKETS: Dict[str, List[float]] = {}
+_RATE_LIMIT_PATHS = {
+    "/api/auth/register-send-otp",
+    "/api/auth/register-verify-otp",
+    "/api/auth/register-pending",
+    "/api/auth/forgot-password-otp",
+    "/api/auth/reset-password-otp",
+    "/api/auth/send-password-otp",
+    "/api/auth/verify-password-otp",
+}
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    import time
+
+    if request.method == "POST" and request.url.path in _RATE_LIMIT_PATHS:
+        fwd = str(request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        client_ip = fwd or (request.client.host if request.client else "unknown")
+        now = time.time()
+        window_start = now - 300.0
+        bucket = [t for t in _AUTH_RATE_BUCKETS.get(client_ip, []) if t >= window_start]
+        if len(bucket) >= 12:
+            return Response(
+                content=json.dumps({"detail": "Too many authentication attempts. Please wait a few minutes and try again."}),
+                status_code=429,
+                media_type="application/json",
+            )
+        bucket.append(now)
+        _AUTH_RATE_BUCKETS[client_ip] = bucket
+
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _validate_upload_magic_bytes(file_bytes: bytes, filename: str) -> None:
+    ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
+    if ext and ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file format '.{ext}'. Supported: PDF, JPG, PNG, WEBP, TIFF, BMP, GIF, HEIC.",
+        )
+    head = file_bytes[:16]
+    is_pdf = head.startswith(b"%PDF-")
+    is_png = head.startswith(b"\x89PNG\r\n\x1a\n")
+    is_jpg = head.startswith(b"\xff\xd8\xff")
+    is_webp = len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    is_gif = head.startswith((b"GIF87a", b"GIF89a"))
+    is_bmp = head.startswith(b"BM")
+    is_tiff = head.startswith((b"II*\x00", b"MM\x00*"))
+    is_heic = len(head) >= 12 and head[4:8] == b"ftyp"
+    if not (is_pdf or is_png or is_jpg or is_webp or is_gif or is_bmp or is_tiff or is_heic):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or potentially unsafe file content. Only genuine PDF and image files are accepted.",
+        )
+
 DEFAULT_SUPABASE_URL = "https://veyiistgxpjwbjgxgyzg.supabase.co"
 DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal"
 
@@ -299,6 +362,7 @@ async def scan_passport(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(file_bytes) > MAX_FILE_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 30 MB limit.")
+    _validate_upload_magic_bytes(file_bytes, filename)
 
     try:
         pages = await run_in_threadpool(load_pages_from_bytes, file_bytes, filename)
@@ -1422,6 +1486,9 @@ async def preview_pdf_pages(file: UploadFile = File(...)) -> Dict[str, Any]:
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds 30 MB limit.")
+    _validate_upload_magic_bytes(file_bytes, filename)
     pages = await run_in_threadpool(load_pages_from_bytes, file_bytes, filename)
     del file_bytes
     if not pages:
@@ -1448,6 +1515,7 @@ async def scan_ticket(
         raise HTTPException(status_code=400, detail="Uploaded ticket file is empty.")
     if len(file_bytes) > MAX_FILE_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 30 MB limit.")
+    _validate_upload_magic_bytes(file_bytes, filename)
     try:
         details = extract_ticket_details(file_bytes, filename, issue_from=issue_from)
     finally:

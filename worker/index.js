@@ -380,22 +380,44 @@ async function handleCheckLiveFlights(request, env) {
   return jsonResponse({ results })
 }
 
+function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers)
+  headers.set('X-Content-Type-Options', 'nosniff')
+  headers.set('X-Frame-Options', 'DENY')
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+  headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
+    const contentLength = Number(request.headers.get('content-length') || 0)
+    if (contentLength > 32 * 1024 * 1024) {
+      return withSecurityHeaders(
+        jsonResponse({ detail: 'Request payload exceeds 32 MB limit.' }, 413),
+      )
+    }
 
     if (url.pathname === '/api/health' && request.method === 'GET') {
-      return jsonResponse({ status: 'ok', service: 'Gowithus Cloudflare Worker' })
+      return withSecurityHeaders(
+        jsonResponse({ status: 'ok', service: 'Gowithus Cloudflare Worker' }),
+      )
     }
 
     if (url.pathname === '/api/countries' && request.method === 'GET') {
-      return jsonResponse({ countries: [] })
+      return withSecurityHeaders(jsonResponse({ countries: [] }))
     }
 
     if (url.pathname === '/api/flights/check-live' && request.method === 'POST') {
       const authError = await requireAuthenticatedUser(request, env)
-      if (authError) return authError
-      return handleCheckLiveFlights(request, env)
+      if (authError) return withSecurityHeaders(authError)
+      return withSecurityHeaders(await handleCheckLiveFlights(request, env))
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -414,30 +436,30 @@ export default {
                 : undefined,
             redirect: 'follow',
           })
-          return new Response(upstreamRes.body, {
-            status: upstreamRes.status,
-            statusText: upstreamRes.statusText,
-            headers: upstreamRes.headers,
-          })
+          return withSecurityHeaders(upstreamRes)
         } catch (err) {
-          return jsonResponse(
-            {
-              detail: `Failed to reach Python backend (${err?.message || 'upstream error'}).`,
-            },
-            502,
+          return withSecurityHeaders(
+            jsonResponse(
+              {
+                detail: `Failed to reach Python backend (${err?.message || 'upstream error'}).`,
+              },
+              502,
+            ),
           )
         }
       }
 
-      return jsonResponse(
-        {
-          detail:
-            'Backend URL not configured. Set BACKEND_URL in Cloudflare Workers to your live Python FastAPI server.',
-        },
-        501,
+      return withSecurityHeaders(
+        jsonResponse(
+          {
+            detail:
+              'Backend URL not configured. Set BACKEND_URL in Cloudflare Workers to your live Python FastAPI server.',
+          },
+          501,
+        ),
       )
     }
 
-    return env.ASSETS.fetch(request)
+    return withSecurityHeaders(await env.ASSETS.fetch(request))
   },
 }
