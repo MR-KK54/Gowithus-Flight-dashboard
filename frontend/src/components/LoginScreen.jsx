@@ -797,11 +797,11 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
             </form>
             )
           ) : (
-            <form key="signin-form" className="space-y-4" onSubmit={handleSubmit}>
+            <form key="signin-form" autoComplete="off" className="space-y-4" onSubmit={handleSubmit}>
               <input
                 type="email"
-                autoComplete="username"
-                name="email"
+                autoComplete="off"
+                name="login_email_no_pm"
                 required
                 placeholder="Email address"
                 value={email}
@@ -811,9 +811,10 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
 
               <div className="relative">
                 <input
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  name="password"
+                  type="text"
+                  style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
+                  autoComplete="off"
+                  name="login_pass_no_pm"
                   required
                   placeholder="Enter password"
                   value={password}
