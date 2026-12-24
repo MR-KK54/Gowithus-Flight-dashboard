@@ -238,7 +238,7 @@ export default function DashboardSection({
     const boardingPassAlerts = []
     for (const ev of travelEvents || []) {
       const outTs = parseDepartureTimestamp(ev.travel_date, ev.departure_time)
-      if (outTs !== null && !isInternationalRoute(ev.travel_from, ev.travel_to || ev.destination)) {
+      if (outTs !== null) {
         const hoursLeft = (outTs - nowMs) / (1000 * 60 * 60)
         if (hoursLeft >= 0 && hoursLeft <= 48) {
           boardingPassAlerts.push({
@@ -262,10 +262,7 @@ export default function DashboardSection({
 
       if (ev.return_date) {
         const retTs = parseDepartureTimestamp(ev.return_date, ev.return_departure_time)
-        if (
-          retTs !== null &&
-          !isInternationalRoute(ev.return_from || ev.travel_to, ev.return_to || ev.travel_from)
-        ) {
+        if (retTs !== null) {
           const hoursLeft = (retTs - nowMs) / (1000 * 60 * 60)
           if (hoursLeft >= 0 && hoursLeft <= 48) {
             boardingPassAlerts.push({
