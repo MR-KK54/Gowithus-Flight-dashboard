@@ -20,6 +20,7 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { apiFetch } from '../lib/supabase'
+import { renderPdfToImages } from '../lib/pdfPreview'
 import DateField from './DateField'
 import DocumentViewer from './DocumentViewer'
 
@@ -326,6 +327,17 @@ export default function NewCustomerSection({
     let cancelled = false
     const loadPassportPages = async () => {
       try {
+        const clientPages = await renderPdfToImages(passportDocDataUrl, 2.0)
+        if (!cancelled && clientPages.length > 0) {
+          setPassportPages(clientPages)
+          setActivePageIndex(0)
+          setPassportPreviewImage(clientPages[0].preview_url)
+          return
+        }
+      } catch {
+        // fallback to backend scan
+      }
+      try {
         const blobResp = await fetch(passportDocDataUrl)
         const blob = await blobResp.blob()
         const formData = new FormData()
@@ -367,6 +379,15 @@ export default function NewCustomerSection({
     }
     let cancelled = false
     const loadPreview = async () => {
+      try {
+        const clientPages = await renderPdfToImages(photoDataUrl, 2.0)
+        if (!cancelled && clientPages[0]?.preview_url) {
+          setPhotoPreviewImage(clientPages[0].preview_url)
+          return
+        }
+      } catch {
+        // fallback to backend scan
+      }
       try {
         const blobResp = await fetch(photoDataUrl)
         const blob = await blobResp.blob()
