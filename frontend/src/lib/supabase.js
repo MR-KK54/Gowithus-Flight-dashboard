@@ -28,15 +28,14 @@ const authStorage =
   typeof window === 'undefined'
     ? undefined
     : {
-        getItem: (key) =>
-          window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key),
+        getItem: (key) => window.sessionStorage.getItem(key),
         setItem: (key, value) => {
-          window.sessionStorage.removeItem(key)
-          window.localStorage.setItem(key, value)
+          window.localStorage.removeItem(key)
+          window.sessionStorage.setItem(key, value)
         },
         removeItem: (key) => {
-          window.localStorage.removeItem(key)
           window.sessionStorage.removeItem(key)
+          window.localStorage.removeItem(key)
         },
       }
 

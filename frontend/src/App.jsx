@@ -6741,26 +6741,8 @@ export default function App() {
       setAuthLoading(false)
     })
 
-    const handleStorageSync = (e) => {
-      if (!active || !e.key || !e.key.includes('auth-token')) return
-      supabase.auth
-        .getSession()
-        .then(({ data }) => {
-          if (!active) return
-          if (isPendingApprovalUser(data.session)) {
-            setSession(null)
-            return
-          }
-          setSession(data.session)
-          if (data.session) setAuthError('')
-        })
-        .catch(() => {})
-    }
-    window.addEventListener('storage', handleStorageSync)
-
     return () => {
       active = false
-      window.removeEventListener('storage', handleStorageSync)
       subscription.unsubscribe()
     }
   }, [])
