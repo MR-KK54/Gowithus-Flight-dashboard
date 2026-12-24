@@ -1834,28 +1834,6 @@ function PassportDashboard({
     }
   }
 
-  if (!isSuperAdmin && currentDirectoryUser && currentDirectoryUser.approved === false) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#F3F8FD] p-4">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xl">
-          <h2 className="text-lg font-bold text-slate-900">Account Pending Admin Approval</h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Your registration for <span className="font-semibold">{currentDirectoryUser.email}</span>{' '}
-            is waiting for Super Admin approval before you can access the dashboard.
-          </p>
-          <button
-            type="button"
-            onClick={() => supabase?.auth?.signOut()}
-            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D63C8]"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Back to Sign In</span>
-          </button>
-        </div>
-      </main>
-    )
-  }
-
   const notifyItems = (() => {
     const list = []
     if (isSuperAdmin) {
@@ -1974,6 +1952,28 @@ function PassportDashboard({
       }
     }
   }, [flightAlerts, notifyItems, userId, userSettingsPrefs.showFlightNotifications])
+
+  if (!isSuperAdmin && currentDirectoryUser && currentDirectoryUser.approved === false) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F3F8FD] p-4">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xl">
+          <h2 className="text-lg font-bold text-slate-900">Account Pending Admin Approval</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            Your registration for <span className="font-semibold">{currentDirectoryUser.email}</span>{' '}
+            is waiting for Super Admin approval before you can access the dashboard.
+          </p>
+          <button
+            type="button"
+            onClick={() => supabase?.auth?.signOut()}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D63C8]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Back to Sign In</span>
+          </button>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-[#F3F8FD] text-slate-900">
@@ -3491,10 +3491,11 @@ function PassportDashboard({
                   v.customer_email ||
                     (Array.isArray(v.group_members) && v.group_members.some((m) => m?.email))
                 )
+                const forceSendMode = String(forceSendEmail)
                 const shouldSend =
-                  forceSendEmail === false || forceSendEmail === 'never'
+                  forceSendMode === 'false' || forceSendMode === 'never'
                     ? false
-                    : forceSendEmail === true || prevStatus !== v.status
+                    : forceSendMode === 'true' || prevStatus !== v.status
                 if (shouldSend && hasAnyEmail) {
                   try {
                     const resp = await apiFetch('/api/visa/notify-status', {

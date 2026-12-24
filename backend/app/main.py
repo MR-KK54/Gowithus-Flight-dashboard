@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 import httpx
 from pydantic import BaseModel
@@ -85,7 +85,7 @@ async def require_authenticated_user(
     response = None
     for _attempt in range(2):
         try:
-            async with httpx.AsyncClient(timeout=12.0, verify=ssl.create_default_context()) as client:
+            async with httpx.AsyncClient(timeout=12.0, verify=True) as client:
                 response = await client.get(
                     f"{supabase_url}/auth/v1/user",
                     headers={
@@ -411,7 +411,7 @@ async def admin_list_users(
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -484,7 +484,7 @@ async def admin_create_user(
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.post(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -521,13 +521,15 @@ async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        raise HTTPException(status_code=400, detail="Invalid user identifier.")
 
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -717,7 +719,7 @@ async def handle_admin_approval_link(token: str = "") -> HTMLResponse:
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         user_resp = await client.get(f"{supabase_url}/auth/v1/admin/users/{user_id}", headers=headers)
         if user_resp.status_code != 200:
             return HTMLResponse(
@@ -780,6 +782,8 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        raise HTTPException(status_code=400, detail="Invalid user identifier.")
 
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
@@ -803,7 +807,7 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
             "password": record["password"],
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.post(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -873,6 +877,8 @@ async def register_pending_user_endpoint(payload: RegisterPendingRequest) -> Dic
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        raise HTTPException(status_code=400, detail="Invalid user identifier.")
 
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
@@ -901,7 +907,7 @@ async def register_pending_user_endpoint(payload: RegisterPendingRequest) -> Dic
             "password": payload.password,
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.post(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -944,7 +950,7 @@ async def admin_delete_user(
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -989,7 +995,7 @@ async def admin_update_user(
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -1121,13 +1127,15 @@ async def forgot_password_otp(payload: ForgotPasswordOtpRequest) -> Dict[str, An
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        raise HTTPException(status_code=400, detail="Invalid user identifier.")
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
     matched = None
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -1198,7 +1206,7 @@ async def reset_password_otp(payload: ResetPasswordOtpRequest) -> Dict[str, Any]
             "password": payload.new_password,
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.put(
             f"{supabase_url}/auth/v1/admin/users/{user_id}",
             headers=headers,
@@ -1230,6 +1238,8 @@ async def verify_password_otp(
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        raise HTTPException(status_code=400, detail="Invalid user identifier.")
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
         "apikey": service_key,
@@ -1247,7 +1257,7 @@ async def verify_password_otp(
             "password": payload.new_password,
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.put(
             f"{supabase_url}/auth/v1/admin/users/{caller_id}",
             headers=headers,
@@ -1272,6 +1282,8 @@ async def sync_user_smtp(
     caller_id = str(caller.get("id") or "").strip()
     if not email or not caller_id or not (payload.password or ""):
         return {"synced": False}
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        return {"synced": False}
     existing_meta = caller.get("user_metadata") or {}
     existing_smtp = existing_meta.get("smtp") if isinstance(existing_meta.get("smtp"), dict) else {}
     if existing_smtp.get("password"):
@@ -1295,7 +1307,7 @@ async def sync_user_smtp(
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
         resp = await client.put(
             f"{supabase_url}/auth/v1/admin/users/{caller_id}",
             headers=headers,
@@ -1647,10 +1659,19 @@ def _send_smtp_email(
             except Exception:
                 pass
 
+    def _safe_log(val: Any) -> str:
+        return str(val).replace("\r", "").replace("\n", "")
+
     if has_override_smtp:
         try:
             _send_via_smtp_server(msg, ov_host, ov_port, ov_user, ov_pass)
-            logger.info("User SMTP email sent via %s (%s) to=%s cc=%s", ov_host, ov_user, recipients, cc_list)
+            logger.info(
+                "User SMTP email sent via %s (%s) to=%s cc=%s",
+                _safe_log(ov_host),
+                _safe_log(ov_user),
+                _safe_log(recipients),
+                _safe_log(cc_list),
+            )
             return {
                 "sent": True,
                 "configured": True,
@@ -1659,13 +1680,13 @@ def _send_smtp_email(
                 "via": ov_user,
             }
         except Exception as ov_exc:
-            logger.info("User SMTP %s failed (%s); falling back to system SMTP", ov_user, type(ov_exc).__name__)
+            logger.info("User SMTP %s failed (%s); falling back to system SMTP", _safe_log(ov_user), type(ov_exc).__name__)
             if not has_env_smtp:
                 raise HTTPException(status_code=500, detail=f"Email send failed: {ov_exc}") from ov_exc
 
     try:
         _send_via_smtp_server(msg, smtp_host, smtp_port, smtp_user, smtp_password)
-        logger.info("SMTP email sent to=%s cc=%s", recipients, cc_list)
+        logger.info("SMTP email sent to=%s cc=%s", _safe_log(recipients), _safe_log(cc_list))
         return {
             "sent": True,
             "configured": True,
@@ -2471,18 +2492,11 @@ frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 frontend_index = frontend_dist / "index.html"
 
 
-@app.get("/", include_in_schema=False, response_class=HTMLResponse)
-def serve_frontend() -> HTMLResponse:
+@app.get("/", include_in_schema=False)
+def serve_frontend() -> FileResponse:
     if not frontend_index.is_file():
         raise HTTPException(status_code=503, detail="Frontend build is not available.")
-
-    config = json.dumps({
-        "supabaseUrl": os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL,
-        "supabasePublishableKey": os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip() or DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-    }).replace("</", "<\\/")
-    page = frontend_index.read_text(encoding="utf-8")
-    bootstrap = f"<script>window.__GOWITHUS_CONFIG__={config};</script>"
-    return HTMLResponse(page.replace("</head>", f"{bootstrap}</head>", 1))
+    return FileResponse(str(frontend_index), media_type="text/html")
 
 
 if frontend_dist.is_dir():

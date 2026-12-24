@@ -1142,7 +1142,7 @@ export default function ExportSection({
     for (const r of records || []) {
       if (r.nationality) set.add(r.nationality)
     }
-    return Array.from(set).sort()
+    return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [records])
 
   const filteredRecords = useMemo(() => {

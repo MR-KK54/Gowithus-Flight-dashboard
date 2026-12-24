@@ -12,6 +12,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
+RUN useradd -m -u 10001 appuser && chown -R appuser:appuser /app
+USER appuser
+
 ENV PORT=7860
 EXPOSE 7860
 
