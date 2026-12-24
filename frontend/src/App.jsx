@@ -6536,30 +6536,6 @@ function PassportDashboard({
                         className="h-4 w-4 rounded border-slate-300 text-[#2474E5]"
                       />
                     </label>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-800">
-                          Team &amp; Company Management
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          Manage staff accounts, roles, and module permissions.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsSettingsModalOpen(false)
-                          setProfileDraft(companyProfile)
-                          setProfileModalTab('users')
-                          loadTeamUsers()
-                          setIsProfileModalOpen(true)
-                        }}
-                        className="rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8]"
-                      >
-                        Open Team Access
-                      </button>
-                    </div>
                   </div>
                 ) : (
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
