@@ -77,6 +77,7 @@ import {
   isSupabaseConfigured,
   scheduleDailyFlightSlotChecks,
   changePasswordDirect,
+  checkRegistrationApprovalStatus,
   supabase,
   updatePassportRecord,
   updateTeamUserDetails,
@@ -472,25 +473,10 @@ function PassportDashboard({
     return () => window.clearInterval(intervalId)
   }, [isSuperAdmin, loadTeamUsers])
 
-  const alertedPendingEmailsRef = useRef(new Set())
-  useEffect(() => {
-    if (!isSuperAdmin) return
-    const pending = teamUsers.filter((u) => u.approved === false && u.email)
-    const unseen = pending.filter((u) => !alertedPendingEmailsRef.current.has(u.email))
-    if (unseen.length > 0) {
-      unseen.forEach((u) => alertedPendingEmailsRef.current.add(u.email))
-      const names = unseen.map((u) => u.full_name || u.email).join(', ')
-      showToast(
-        `New registration waiting for Admin approval: ${names}. Open Notifications to Approve or Reject.`,
-        'success',
-        5000
-      )
-    }
-    const pendingSet = new Set(pending.map((u) => u.email))
-    for (const em of Array.from(alertedPendingEmailsRef.current)) {
-      if (!pendingSet.has(em)) alertedPendingEmailsRef.current.delete(em)
-    }
-  }, [isSuperAdmin, teamUsers])
+  const [slideNotif, setSlideNotif] = useState(null)
+  const slideNotifQueueRef = useRef([])
+  const slideNotifSeenRef = useRef(new Set())
+  const slideNotifTimerRef = useRef(null)
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const hashTab = window.location.hash.replace(/^#\/?/, '').trim()
@@ -2057,6 +2043,76 @@ function PassportDashboard({
     }
   }, [flightAlerts, notifyItems, userId, userSettingsPrefs.showFlightNotifications])
 
+  useEffect(() => {
+    if (userSettingsPrefs.showFlightNotifications === false) return
+    const allBoxItems = [
+      ...flightAlerts.map((a) => ({
+        id: a.key,
+        moduleLabel: 'Air Ticket',
+        badgeLabel: a.flight_number || 'Flight Alert',
+        title: `${a.passenger_name}${a.flight_number ? ` • ${a.flight_number}` : ''}`,
+        message: a.message,
+        onClick: () => {
+          setIsNotificationOpen(false)
+          setInitialViewingTravel(a.event)
+          setActiveTab('plan')
+        },
+      })),
+      ...notifyItems.map((item) => ({
+        id: item.id,
+        moduleLabel: item.moduleLabel || 'Notification',
+        badgeLabel: item.badgeLabel || item.title,
+        title: item.title,
+        message: item.message,
+        onClick: () => {
+          if (item.onAction) {
+            item.onAction()
+          } else {
+            setIsNotificationOpen(true)
+          }
+        },
+      })),
+    ]
+
+    const freshItems = allBoxItems.filter(
+      (n) =>
+        !slideNotifSeenRef.current.has(n.id) &&
+        !slideNotifQueueRef.current.some((q) => q.id === n.id)
+    )
+    if (freshItems.length > 0) {
+      slideNotifQueueRef.current = [...slideNotifQueueRef.current, ...freshItems]
+    }
+
+    const showNextSlide = () => {
+      if (slideNotifTimerRef.current) {
+        window.clearTimeout(slideNotifTimerRef.current)
+        slideNotifTimerRef.current = null
+      }
+      if (slideNotifQueueRef.current.length === 0) {
+        setSlideNotif(null)
+        return
+      }
+      const next = slideNotifQueueRef.current.shift()
+      slideNotifSeenRef.current.add(next.id)
+      setSlideNotif(next)
+      slideNotifTimerRef.current = window.setTimeout(() => {
+        showNextSlide()
+      }, 5000)
+    }
+
+    if (!slideNotifTimerRef.current && slideNotifQueueRef.current.length > 0) {
+      showNextSlide()
+    }
+  }, [flightAlerts, notifyItems, userSettingsPrefs.showFlightNotifications])
+
+  useEffect(() => {
+    return () => {
+      if (slideNotifTimerRef.current) {
+        window.clearTimeout(slideNotifTimerRef.current)
+      }
+    }
+  }, [])
+
   if (!isSuperAdmin && currentDirectoryUser && currentDirectoryUser.approved === false) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#F3F8FD] p-4">
@@ -2096,6 +2152,47 @@ function PassportDashboard({
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           )}
           <span>{toast.message}</span>
+        </div>
+      )}
+
+      {/* 5-Second Slide-In Notification for Notification Box Items */}
+      {slideNotif && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.28)] ring-1 ring-blue-200/70 transition-all duration-300">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#2474E5]">
+                <Bell className="h-3 w-3" />
+                {slideNotif.moduleLabel}
+              </span>
+              {slideNotif.badgeLabel && (
+                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                  {slideNotif.badgeLabel}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSlideNotif(null)}
+              aria-label="Dismiss notification"
+              className="rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const fn = slideNotif.onClick
+              setSlideNotif(null)
+              if (fn) fn()
+            }}
+            className="mt-1.5 block w-full text-left"
+          >
+            <p className="text-xs font-bold text-slate-900">{slideNotif.title}</p>
+            <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">
+              {slideNotif.message}
+            </p>
+          </button>
         </div>
       )}
 
@@ -6715,6 +6812,40 @@ export default function App() {
       }
     }
   }, [authLoading, session])
+
+  useEffect(() => {
+    const email = (session?.user?.email || '').trim().toLowerCase()
+    if (!email || SUPER_ADMIN_EMAILS.includes(email) || !supabase) return undefined
+
+    let active = true
+    const verifyActiveAccount = async () => {
+      try {
+        const res = await checkRegistrationApprovalStatus(email)
+        if (!active) return
+        if (res?.status === 'rejected' || res?.status === 'pending') {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+          if (!active) return
+          setSession(null)
+          setAuthError(
+            res.status === 'rejected'
+              ? 'Your account has been removed by the Admin.'
+              : 'Your account has been deactivated by the Admin.'
+          )
+        }
+      } catch {
+        // Ignore transient network error
+      }
+    }
+
+    const intervalId = window.setInterval(verifyActiveAccount, 15000)
+    const onFocus = () => verifyActiveAccount()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [session?.user?.email])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
