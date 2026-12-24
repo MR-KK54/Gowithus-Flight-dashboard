@@ -767,13 +767,73 @@ def _build_admin_approval_email(
 
 
 @app.get("/api/auth/admin-approval", response_class=HTMLResponse)
-async def handle_admin_approval_link(token: str = "") -> HTMLResponse:
+async def handle_admin_approval_page(token: str = "") -> HTMLResponse:
     data = _verify_approval_token(token)
     if not data:
         return HTMLResponse(
             "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
             "<h2 style='color:#dc2626;'>Invalid or Expired Approval Link</h2>"
-            "<p>Please approve or deny this user from the dashboard Staff section.</p></body></html>",
+            "<p>Please approve or reject this user from the dashboard Notifications or User Details section.</p></body></html>",
+            status_code=400,
+        )
+
+    user_id = str(data.get("uid") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    action = str(data.get("act") or "").strip().lower()
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key or not user_id or action not in ("approve", "deny"):
+        return HTMLResponse(
+            "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+            "<h2 style='color:#dc2626;'>Configuration Error</h2></body></html>",
+            status_code=500,
+        )
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
+        user_resp = await client.get(f"{supabase_url}/auth/v1/admin/users/{user_id}", headers=headers)
+        if user_resp.status_code != 200:
+            return HTMLResponse(
+                "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+                "<h2>User Not Found</h2><p>This registration may have already been processed or removed.</p></body></html>",
+                status_code=404,
+            )
+        u_obj = user_resp.json() or {}
+        meta = u_obj.get("user_metadata") or {}
+        full_name = str(meta.get("full_name") or email)
+        contact_no = str(meta.get("contact_no") or "")
+
+    is_approve = action == "approve"
+    btn_color = "#16a34a" if is_approve else "#dc2626"
+    btn_label = "Confirm Approve" if is_approve else "Confirm Reject & Remove"
+    heading = "Confirm Account Approval" if is_approve else "Confirm Account Rejection"
+    return HTMLResponse(
+        f"<html><body style='font-family:sans-serif;background:#f4f7fb;padding:40px;text-align:center;'>"
+        f"<div style='max-width:460px;margin:0 auto;background:#fff;padding:28px;border-radius:12px;border:1px solid #e2e8f0;'>"
+        f"<h2 style='color:{btn_color};margin-top:0;'>{heading}</h2>"
+        f"<p style='color:#334155;font-size:14px;'><strong>{html.escape(full_name)}</strong><br/>"
+        f"{html.escape(email)}{(' • ' + html.escape(contact_no)) if contact_no else ''}</p>"
+        f"<form method='POST' action='/api/auth/admin-approval' style='margin-top:20px;'>"
+        f"<input type='hidden' name='token' value='{html.escape(token)}' />"
+        f"<button type='submit' style='background:{btn_color};color:#fff;border:none;padding:12px 22px;border-radius:8px;font-weight:700;font-size:14px;cursor:pointer;'>{btn_label}</button>"
+        f"</form></div></body></html>"
+    )
+
+
+@app.post("/api/auth/admin-approval", response_class=HTMLResponse)
+async def handle_admin_approval_submit(request: Request) -> HTMLResponse:
+    form = await request.form()
+    token = str(form.get("token") or "")
+    data = _verify_approval_token(token)
+    if not data:
+        return HTMLResponse(
+            "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+            "<h2 style='color:#dc2626;'>Invalid or Expired Approval Link</h2>"
+            "<p>Please approve or reject this user from the dashboard Notifications or User Details section.</p></body></html>",
             status_code=400,
         )
 
@@ -831,14 +891,14 @@ async def handle_admin_approval_link(token: str = "") -> HTMLResponse:
         if del_resp.status_code not in (200, 204):
             return HTMLResponse(
                 "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
-                "<h2 style='color:#dc2626;'>Failed to Deny Request</h2></body></html>",
+                "<h2 style='color:#dc2626;'>Failed to Reject Request</h2></body></html>",
                 status_code=502,
             )
         return HTMLResponse(
             f"<html><body style='font-family:sans-serif;background:#f4f7fb;padding:40px;text-align:center;'>"
             f"<div style='max-width:440px;margin:0 auto;background:#fff;padding:28px;border-radius:12px;border:1px solid #e2e8f0;'>"
-            f"<h2 style='color:#dc2626;margin-top:0;'>Registration Denied</h2>"
-            f"<p style='color:#334155;'>The registration request for <strong>{html.escape(full_name)}</strong> ({html.escape(email)}) has been denied and removed.</p>"
+            f"<h2 style='color:#dc2626;margin-top:0;'>Registration Rejected</h2>"
+            f"<p style='color:#334155;'>The registration request for <strong>{html.escape(full_name)}</strong> ({html.escape(email)}) has been rejected and removed.</p>"
             f"</div></body></html>"
         )
 

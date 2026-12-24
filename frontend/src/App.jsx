@@ -1912,17 +1912,20 @@ function PassportDashboard({
             title: 'Pending Approval',
             message: `${u.full_name || u.email} (${u.email}${u.contact_no ? ` • ${u.contact_no}` : ''}) is waiting for Admin approval.`,
             receivedAt: getNotifReceivedAt(notifId),
-            actionLabel: 'Approve',
+            actionLabel: 'View Details',
             onAction: () => {
               setIsNotificationOpen(false)
-              setProfileDraft(companyProfile)
-              setProfileModalTab('users')
+              setSettingsTab('users')
               setNewUserFeedback(null)
               setUserEditFeedback(null)
-              setEditingUserEmail('')
-              setEditUserDraft(null)
+              setEditingUserEmail(u.email)
+              setEditUserDraft({
+                ...u,
+                modules: Array.isArray(u.modules) ? [...u.modules] : [...ALL_MODULE_IDS],
+                approved: u.approved !== false,
+              })
               loadTeamUsers()
-              setIsProfileModalOpen(true)
+              setIsSettingsModalOpen(true)
             },
             onApprove: async () => {
               try {
@@ -2700,7 +2703,15 @@ function PassportDashboard({
                                 )}
                               </button>
                               {(item.onApprove || item.onDecline) && (
-                                <div className="mt-2 flex items-center gap-2">
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={item.onAction}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    <span>View Details</span>
+                                  </button>
                                   {item.onApprove && (
                                     <button
                                       type="button"
