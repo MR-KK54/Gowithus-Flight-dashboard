@@ -1008,7 +1008,7 @@ async def admin_delete_user(
         raise HTTPException(status_code=403, detail="Only Super Admin can delete team users.")
 
     target_email = payload.email.strip().lower()
-    if not target_email or target_email in SUPER_ADMIN_EMAILS or target_email == caller_email:
+    if not target_email or target_email == "info@gowithus.in" or target_email == caller_email:
         raise HTTPException(status_code=400, detail="Cannot delete root admin or active signed-in account.")
 
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()

@@ -6008,6 +6008,40 @@ function PassportDashboard({
                                   <Pencil className="h-3 w-3" />
                                   <span>Edit</span>
                                 </button>
+                                {u.email !== normalizedUserEmail && u.email !== 'info@gowithus.in' && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (
+                                        !window.confirm(
+                                          `Delete user account "${u.full_name || u.email}" (${u.email})?`
+                                        )
+                                      ) {
+                                        return
+                                      }
+                                      setUserEditFeedback(null)
+                                      try {
+                                        await deleteTeamUser(u.email)
+                                        setTeamUsers((prev) =>
+                                          prev.filter((row) => row.email !== u.email)
+                                        )
+                                        setUserEditFeedback({
+                                          type: 'success',
+                                          text: `Deleted ${u.full_name || u.email}.`,
+                                        })
+                                      } catch (err) {
+                                        setUserEditFeedback({
+                                          type: 'error',
+                                          text: err?.message || 'Failed to delete user.',
+                                        })
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    <span>Delete</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
