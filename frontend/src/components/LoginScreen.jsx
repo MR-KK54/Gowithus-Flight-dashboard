@@ -530,6 +530,20 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                 e.preventDefault()
                 setLocalError('')
                 setResetMessage('')
+                if (
+                  !regGivenName.trim() ||
+                  !regSurname.trim() ||
+                  !regEmail.trim() ||
+                  !regContactNo.trim() ||
+                  !regPassword.trim()
+                ) {
+                  setLocalError('Please fill in all registration details (First name, Last name, Email, Mobile no, and Password).')
+                  return
+                }
+                if (regPassword.length < 6) {
+                  setLocalError('Password must be at least 6 characters.')
+                  return
+                }
                 setIsSubmitting(true)
                 try {
                   await sendRegistrationOtp({
@@ -562,6 +576,7 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                 />
                 <input
                   type="text"
+                  required
                   autoComplete="off"
                   name="reg_surname"
                   placeholder="Last name"

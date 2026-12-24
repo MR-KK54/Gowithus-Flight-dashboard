@@ -577,6 +577,11 @@ async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
     import time
 
     clean_email = str(payload.email or "").strip().lower()
+    clean_given = str(payload.given_name or "").strip()
+    clean_surname = str(payload.surname or "").strip()
+    clean_contact = str(payload.contact_no or "").strip()
+    if not clean_given or not clean_surname or not clean_contact:
+        raise HTTPException(status_code=400, detail="First name, Last name, Email, and Mobile number are all required.")
     if not clean_email or "@" not in clean_email:
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
     if len(payload.password or "") < 6:
@@ -585,8 +590,6 @@ async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
-    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
-        raise HTTPException(status_code=400, detail="Invalid user identifier.")
 
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
@@ -933,6 +936,11 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
 @app.post("/api/auth/register-pending")
 async def register_pending_user_endpoint(payload: RegisterPendingRequest) -> Dict[str, Any]:
     clean_email = str(payload.email or "").strip().lower()
+    clean_given = str(payload.given_name or "").strip()
+    clean_surname = str(payload.surname or "").strip()
+    clean_contact = str(payload.contact_no or "").strip()
+    if not clean_given or not clean_surname or not clean_contact:
+        raise HTTPException(status_code=400, detail="First name, Last name, Email, and Mobile number are all required.")
     if not clean_email or "@" not in clean_email:
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
     if len(payload.password or "") < 6:
@@ -941,8 +949,6 @@ async def register_pending_user_endpoint(payload: RegisterPendingRequest) -> Dic
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
-    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
-        raise HTTPException(status_code=400, detail="Invalid user identifier.")
 
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
