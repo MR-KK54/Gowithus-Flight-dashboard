@@ -5615,6 +5615,17 @@ function PassportDashboard({
                 >
                   <span>Account</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('password')}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
+                    settingsTab === 'password'
+                      ? 'bg-[#2474E5] text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <span>Change Password</span>
+                </button>
                 {isSuperAdmin && (
                   <button
                     type="button"
@@ -5789,7 +5800,11 @@ function PassportDashboard({
                   </button>
                 </div>
               </form>
+            </div>
+            )}
 
+            {settingsTab === 'password' && (
+              <div className="space-y-4">
               {/* Change Password via Email OTP */}
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -6294,23 +6309,6 @@ function PassportDashboard({
                                     })}
                                   </div>
                                 </div>
-                              )}
-
-                              {!isRootAdmin && (
-                                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
-                                  <input
-                                    type="checkbox"
-                                    checked={editUserDraft.approved !== false}
-                                    onChange={(e) =>
-                                      setEditUserDraft((prev) => ({
-                                        ...prev,
-                                        approved: e.target.checked,
-                                      }))
-                                    }
-                                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5]"
-                                  />
-                                  <span>Approved to Sign In</span>
-                                </label>
                               )}
 
                               <div className="flex justify-end gap-2 pt-1">
