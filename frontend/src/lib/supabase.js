@@ -517,6 +517,17 @@ export async function verifyPasswordChangeOtp(otp, newPassword) {
   return data
 }
 
+export async function changePasswordDirect(newPassword) {
+  const resp = await apiFetch('/api/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ new_password: newPassword }),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(data.detail || 'Failed to update password.')
+  return data
+}
+
 export async function sendForgotPasswordOtp(email) {
   const resp = await apiFetch('/api/auth/forgot-password-otp', {
     skipAuth: true,

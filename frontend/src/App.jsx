@@ -76,7 +76,7 @@ import {
   fetchVisaRecords,
   isSupabaseConfigured,
   scheduleDailyFlightSlotChecks,
-  sendPasswordChangeOtp,
+  changePasswordDirect,
   supabase,
   updatePassportRecord,
   updateTeamUserDetails,
@@ -87,7 +87,6 @@ import {
   upsertTourEvent,
   upsertTravelEvent,
   upsertVisaRecord,
-  verifyPasswordChangeOtp,
 } from './lib/supabase'
 
 const ACCEPT_ATTR =
@@ -5805,171 +5804,126 @@ function PassportDashboard({
 
             {settingsTab === 'password' && (
               <div className="space-y-4">
-              {/* Change Password via Email OTP */}
+              {/* Direct Change Password */}
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Change Password (Email OTP)
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Verify your identity with a 6-digit OTP sent to{' '}
-                      <span className="font-semibold text-slate-700">
-                        {currentDirectoryUser?.email || userEmail}
-                      </span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isSendingOtp}
-                    onClick={async () => {
-                      setIsSendingOtp(true)
-                      setOtpFeedback(null)
-                      try {
-                        await sendPasswordChangeOtp()
-                        setOtpSent(true)
-                        setOtpFeedback({
-                          type: 'success',
-                          text: '6-digit OTP sent to your email. Please check your inbox.',
-                        })
-                      } catch (err) {
-                        setOtpFeedback({
-                          type: 'error',
-                          text: err?.message || 'Failed to send OTP.',
-                        })
-                      } finally {
-                        setIsSendingOtp(false)
-                      }
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#2474E5] bg-white px-3 py-1.5 text-xs font-bold text-[#2474E5] hover:bg-blue-50 disabled:opacity-60"
-                  >
-                    {isSendingOtp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{otpSent ? 'Resend OTP' : 'Send OTP'}</span>
-                  </button>
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Change Password
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Update the login password for{' '}
+                    <span className="font-semibold text-slate-700">
+                      {currentDirectoryUser?.email || userEmail}
+                    </span>
+                  </p>
                 </div>
 
-                {otpSent && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault()
-                      if (otpNewPassword !== otpConfirmPassword) {
-                        setOtpFeedback({ type: 'error', text: 'Passwords do not match.' })
-                        return
-                      }
-                      setIsVerifyingOtp(true)
-                      setOtpFeedback(null)
-                      try {
-                        await verifyPasswordChangeOtp(otpCode, otpNewPassword)
-                        setOtpFeedback({
-                          type: 'success',
-                          text: 'Password updated successfully!',
-                        })
-                        setOtpCode('')
-                        setOtpNewPassword('')
-                        setOtpConfirmPassword('')
-                        setOtpSent(false)
-                      } catch (err) {
-                        setOtpFeedback({
-                          type: 'error',
-                          text: err?.message || 'Invalid OTP or failed to update password.',
-                        })
-                      } finally {
-                        setIsVerifyingOtp(false)
-                      }
-                    }}
-                    className="space-y-2.5 pt-1"
-                  >
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (otpNewPassword !== otpConfirmPassword) {
+                      setOtpFeedback({ type: 'error', text: 'Passwords do not match.' })
+                      return
+                    }
+                    setIsVerifyingOtp(true)
+                    setOtpFeedback(null)
+                    try {
+                      await changePasswordDirect(otpNewPassword)
+                      setOtpFeedback({
+                        type: 'success',
+                        text: 'Password updated successfully!',
+                      })
+                      setOtpNewPassword('')
+                      setOtpConfirmPassword('')
+                    } catch (err) {
+                      setOtpFeedback({
+                        type: 'error',
+                        text: err?.message || 'Failed to update password.',
+                      })
+                    } finally {
+                      setIsVerifyingOtp(false)
+                    }
+                  }}
+                  className="space-y-2.5 pt-1"
+                >
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <label className="block text-xs font-semibold text-slate-700">
-                      6-Digit OTP Code
-                      <input
-                        type="text"
-                        required
-                        maxLength={6}
-                        value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                        placeholder="Enter 6-digit OTP"
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm tracking-widest text-slate-900 outline-none focus:border-[#2474E5]"
-                      />
+                      New Password
+                      <div className="relative mt-1">
+                        <input
+                          type="text"
+                          style={showPassFields.otpNew ? undefined : { WebkitTextSecurity: 'disc' }}
+                          required
+                          minLength={6}
+                          autoComplete="off"
+                          value={otpNewPassword}
+                          onChange={(e) => setOtpNewPassword(e.target.value)}
+                          placeholder="Min 6 characters"
+                          className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowPassFields((prev) => ({ ...prev, otpNew: !prev.otpNew }))
+                          }
+                          aria-label={showPassFields.otpNew ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          {showPassFields.otpNew ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
                     </label>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        New Password
-                        <div className="relative mt-1">
-                          <input
-                            type="text"
-                            style={showPassFields.otpNew ? undefined : { WebkitTextSecurity: 'disc' }}
-                            required
-                            minLength={6}
-                            autoComplete="off"
-                            value={otpNewPassword}
-                            onChange={(e) => setOtpNewPassword(e.target.value)}
-                            placeholder="Min 6 characters"
-                            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setShowPassFields((prev) => ({ ...prev, otpNew: !prev.otpNew }))
-                            }
-                            aria-label={showPassFields.otpNew ? 'Hide password' : 'Show password'}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          >
-                            {showPassFields.otpNew ? (
-                              <EyeOff className="h-4 w-4" />
-                            ) : (
-                              <Eye className="h-4 w-4" />
-                            )}
-                          </button>
-                        </div>
-                      </label>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Confirm Password
-                        <div className="relative mt-1">
-                          <input
-                            type="text"
-                            style={showPassFields.otpConfirm ? undefined : { WebkitTextSecurity: 'disc' }}
-                            required
-                            minLength={6}
-                            autoComplete="off"
-                            value={otpConfirmPassword}
-                            onChange={(e) => setOtpConfirmPassword(e.target.value)}
-                            placeholder="Re-enter password"
-                            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setShowPassFields((prev) => ({
-                                ...prev,
-                                otpConfirm: !prev.otpConfirm,
-                              }))
-                            }
-                            aria-label={
-                              showPassFields.otpConfirm ? 'Hide password' : 'Show password'
-                            }
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          >
-                            {showPassFields.otpConfirm ? (
-                              <EyeOff className="h-4 w-4" />
-                            ) : (
-                              <Eye className="h-4 w-4" />
-                            )}
-                          </button>
-                        </div>
-                      </label>
-                    </div>
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={isVerifyingOtp}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-                      >
-                        {isVerifyingOtp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        <span>{isVerifyingOtp ? 'Updating...' : 'Verify & Change Password'}</span>
-                      </button>
-                    </div>
-                  </form>
-                )}
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Confirm Password
+                      <div className="relative mt-1">
+                        <input
+                          type="text"
+                          style={showPassFields.otpConfirm ? undefined : { WebkitTextSecurity: 'disc' }}
+                          required
+                          minLength={6}
+                          autoComplete="off"
+                          value={otpConfirmPassword}
+                          onChange={(e) => setOtpConfirmPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowPassFields((prev) => ({
+                              ...prev,
+                              otpConfirm: !prev.otpConfirm,
+                            }))
+                          }
+                          aria-label={
+                            showPassFields.otpConfirm ? 'Hide password' : 'Show password'
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          {showPassFields.otpConfirm ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </label>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={isVerifyingOtp}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      {isVerifyingOtp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{isVerifyingOtp ? 'Updating...' : 'Change Password'}</span>
+                    </button>
+                  </div>
+                </form>
 
                 {otpFeedback && (
                   <p

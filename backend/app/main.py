@@ -1349,6 +1349,52 @@ async def verify_password_otp(
     return {"updated": True}
 
 
+class DirectPasswordChangeRequest(BaseModel):
+    new_password: str
+
+
+@app.post("/api/auth/change-password")
+async def change_password_direct(
+    payload: DirectPasswordChangeRequest,
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    email = str(caller.get("email") or "").strip().lower()
+    caller_id = str(caller.get("id") or "").strip()
+    if len(payload.new_password or "") < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
+        raise HTTPException(status_code=400, detail="Invalid user identifier.")
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    auto_smtp = _detect_smtp_for_email(email)
+    existing_meta = caller.get("user_metadata") or {}
+    next_meta = {
+        **existing_meta,
+        "smtp": {
+            "host": auto_smtp["host"],
+            "port": auto_smtp["port"],
+            "user": email,
+            "password": payload.new_password,
+        },
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
+        resp = await client.put(
+            f"{supabase_url}/auth/v1/admin/users/{caller_id}",
+            headers=headers,
+            json={"password": payload.new_password, "user_metadata": next_meta},
+        )
+        if resp.status_code not in (200, 204):
+            raise HTTPException(status_code=resp.status_code, detail="Failed to update password.")
+    return {"updated": True}
+
+
 class SyncSmtpRequest(BaseModel):
     password: str = ""
 
