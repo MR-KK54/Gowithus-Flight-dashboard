@@ -654,8 +654,10 @@ export async function apiFetch(input, init = {}) {
     const freshToken = refreshed?.data?.session?.access_token
     if (freshToken && freshToken !== activeSession.access_token) {
       headers.set('Authorization', `Bearer ${freshToken}`)
-      return fetch(url, { ...fetchInit, headers })
+      const retryResp = await fetch(url, { ...fetchInit, headers })
+      if (retryResp.status !== 401) return retryResp
     }
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
   }
   return resp
 }

@@ -2057,34 +2057,41 @@ function PassportDashboard({
   }, [flightAlerts, notifyItems, userId, userSettingsPrefs.showFlightNotifications])
 
   useEffect(() => {
-    if (userSettingsPrefs.showFlightNotifications === false) return
     const allBoxItems = [
-      ...flightAlerts.map((a) => ({
-        id: a.key,
-        moduleLabel: 'Air Ticket',
-        badgeLabel: a.flight_number || 'Flight Alert',
-        title: `${a.passenger_name}${a.flight_number ? ` • ${a.flight_number}` : ''}`,
-        message: a.message,
-        onClick: () => {
-          setIsNotificationOpen(false)
-          setInitialViewingTravel(a.event)
-          setActiveTab('plan')
-        },
-      })),
-      ...notifyItems.map((item) => ({
-        id: item.id,
-        moduleLabel: item.moduleLabel || 'Notification',
-        badgeLabel: item.badgeLabel || item.title,
-        title: item.title,
-        message: item.message,
-        onClick: () => {
-          if (item.onAction) {
-            item.onAction()
-          } else {
-            setIsNotificationOpen(true)
-          }
-        },
-      })),
+      ...(userSettingsPrefs.showFlightNotifications !== false
+        ? flightAlerts.map((a) => ({
+            id: a.key,
+            moduleLabel: 'Air Ticket',
+            badgeLabel: a.flight_number || 'Flight Alert',
+            title: `${a.passenger_name}${a.flight_number ? ` • ${a.flight_number}` : ''}`,
+            message: a.message,
+            onClick: () => {
+              setIsNotificationOpen(false)
+              setInitialViewingTravel(a.event)
+              setActiveTab('plan')
+            },
+          }))
+        : []),
+      ...notifyItems
+        .filter(
+          (item) =>
+            item.id.startsWith('pending-user-') ||
+            userSettingsPrefs.showFlightNotifications !== false
+        )
+        .map((item) => ({
+          id: item.id,
+          moduleLabel: item.moduleLabel || 'Notification',
+          badgeLabel: item.badgeLabel || item.title,
+          title: item.title,
+          message: item.message,
+          onClick: () => {
+            if (item.onAction) {
+              item.onAction()
+            } else {
+              setIsNotificationOpen(true)
+            }
+          },
+        })),
     ]
 
     const freshItems = allBoxItems.filter(
@@ -2145,7 +2152,7 @@ function PassportDashboard({
           </p>
           <button
             type="button"
-            onClick={() => supabase?.auth?.signOut()}
+            onClick={() => supabase?.auth?.signOut({ scope: 'local' })}
             className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D63C8]"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -2975,7 +2982,7 @@ function PassportDashboard({
                       type="button"
                       onClick={async () => {
                         setIsAccountMenuOpen(false)
-                        const { error } = await supabase.auth.signOut()
+                        const { error } = await supabase.auth.signOut({ scope: 'local' })
                         if (error) showToast(error.message, 'error')
                       }}
                       className="inline-flex items-center gap-1.5 font-semibold text-red-500 hover:text-red-700"
@@ -7025,7 +7032,7 @@ export default function App() {
     }
     const signedEmail = (data?.user?.email || '').trim().toLowerCase()
     if (!SUPER_ADMIN_EMAILS.includes(signedEmail) && data?.user?.user_metadata?.approved === false) {
-      await supabase.auth.signOut().catch(() => {})
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
       setSession(null)
       setAuthError('Your account is pending Admin approval.')
       return
