@@ -410,7 +410,7 @@ export async function verifyRegistrationOtp({ givenName, surname, email, contact
     body: JSON.stringify({ email: cleanEmail, otp }),
   })
   const data = await resp.json().catch(() => ({}))
-  if (!resp.ok) throw new Error(data.detail || 'Invalid OTP.')
+  if (!resp.ok) throw new Error(data.detail || 'Failed to verify OTP.')
 
   await upsertTeamUser({
     email: cleanEmail,

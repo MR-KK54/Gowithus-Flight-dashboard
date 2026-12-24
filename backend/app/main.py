@@ -857,8 +857,6 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
         raise HTTPException(status_code=501, detail="SUPABASE_SERVICE_ROLE_KEY not configured.")
-    if not re.fullmatch(r"[0-9a-fA-F-]{36}", caller_id):
-        raise HTTPException(status_code=400, detail="Invalid user identifier.")
 
     supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
     headers = {
