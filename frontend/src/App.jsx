@@ -471,44 +471,6 @@ function PassportDashboard({
     loadTeamUsers()
   }, [loadTeamUsers])
 
-  useEffect(() => {
-    let es = null
-    try {
-      es = new EventSource(getApiUrl('/api/notifications/stream'))
-      es.onmessage = () => {
-        if (isSuperAdmin) loadTeamUsers({ silent: true })
-        loadLeaveRequests()
-      }
-    } catch {
-      // Ignore SSE unsupported environment
-    }
-
-    let bc = null
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        bc = new BroadcastChannel('gowithus_notifications_v1')
-        bc.onmessage = () => {
-          if (isSuperAdmin) loadTeamUsers({ silent: true })
-          loadLeaveRequests()
-        }
-      }
-    } catch {
-      // Ignore BroadcastChannel errors
-    }
-
-    const onFocus = () => {
-      if (isSuperAdmin) loadTeamUsers({ silent: true })
-      loadLeaveRequests()
-    }
-    window.addEventListener('focus', onFocus)
-
-    return () => {
-      if (es) es.close()
-      if (bc) bc.close()
-      window.removeEventListener('focus', onFocus)
-    }
-  }, [isSuperAdmin, loadTeamUsers, loadLeaveRequests])
-
   const slideNotifSeenKey = `gowithus_slide_seen_${userId}`
   const [slideNotif, setSlideNotif] = useState(null)
   const slideNotifQueueRef = useRef([])
@@ -630,6 +592,44 @@ function PassportDashboard({
   useEffect(() => {
     loadLeaveRequests()
   }, [loadLeaveRequests])
+
+  useEffect(() => {
+    let es = null
+    try {
+      es = new EventSource(getApiUrl('/api/notifications/stream'))
+      es.onmessage = () => {
+        if (isSuperAdmin) loadTeamUsers({ silent: true })
+        loadLeaveRequests()
+      }
+    } catch {
+      // Ignore SSE unsupported environment
+    }
+
+    let bc = null
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('gowithus_notifications_v1')
+        bc.onmessage = () => {
+          if (isSuperAdmin) loadTeamUsers({ silent: true })
+          loadLeaveRequests()
+        }
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+
+    const onFocus = () => {
+      if (isSuperAdmin) loadTeamUsers({ silent: true })
+      loadLeaveRequests()
+    }
+    window.addEventListener('focus', onFocus)
+
+    return () => {
+      if (es) es.close()
+      if (bc) bc.close()
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [isSuperAdmin, loadTeamUsers, loadLeaveRequests])
   const [selfEditDraft, setSelfEditDraft] = useState({
     email: '',
     given_name: '',
