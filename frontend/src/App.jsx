@@ -574,11 +574,38 @@ function PassportDashboard({
   )
   const [leaveRequests, setLeaveRequests] = useState([])
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
+  const PERMISSION_TIME_SLOTS = [
+    { label: '09:00 AM', mins: 540 },
+    { label: '09:30 AM', mins: 570 },
+    { label: '10:00 AM', mins: 600 },
+    { label: '10:30 AM', mins: 630 },
+    { label: '11:00 AM', mins: 660 },
+    { label: '11:30 AM', mins: 690 },
+    { label: '12:00 PM', mins: 720 },
+    { label: '12:30 PM', mins: 750 },
+    { label: '01:00 PM', mins: 780 },
+    { label: '01:30 PM', mins: 810 },
+    { label: '02:00 PM', mins: 840 },
+    { label: '02:30 PM', mins: 870 },
+    { label: '03:00 PM', mins: 900 },
+    { label: '03:30 PM', mins: 930 },
+    { label: '04:00 PM', mins: 960 },
+    { label: '04:30 PM', mins: 990 },
+    { label: '05:00 PM', mins: 1020 },
+    { label: '05:30 PM', mins: 1050 },
+    { label: '06:00 PM', mins: 1080 },
+    { label: '06:30 PM', mins: 1110 },
+    { label: '07:00 PM', mins: 1140 },
+    { label: '07:30 PM', mins: 1170 },
+    { label: '08:00 PM', mins: 1200 },
+  ]
   const [leaveDraft, setLeaveDraft] = useState({
     type: 'Leave Request',
     date: '',
-    durationHours: '1',
-    timeRange: '',
+    fromTime: '10:00 AM',
+    toTime: '12:00 PM',
+    durationHours: '2',
+    timeRange: '10:00 AM - 12:00 PM',
     reason: '',
   })
   const getMonthlyLeaveStats = (emailVal, dateVal, excludeId = '') => {
@@ -5167,16 +5194,11 @@ function PassportDashboard({
                       date: leaveDraft.date.trim(),
                       durationHours:
                         leaveDraft.type === 'Permission'
-                          ? Number(leaveDraft.durationHours || 1)
+                          ? Number(leaveDraft.durationHours || 2)
                           : undefined,
                       timeRange:
                         leaveDraft.type === 'Permission'
-                          ? [
-                              leaveDraft.durationHours ? `${leaveDraft.durationHours} hr(s)` : '',
-                              leaveDraft.timeRange.trim(),
-                            ]
-                              .filter(Boolean)
-                              .join(' • ')
+                          ? `${leaveDraft.fromTime} - ${leaveDraft.toTime}`
                           : '',
                       rule_tag: ruleTag,
                       reason: leaveDraft.reason.trim(),
@@ -5196,8 +5218,10 @@ function PassportDashboard({
                     setLeaveDraft({
                       type: 'Leave Request',
                       date: '',
-                      durationHours: '1',
-                      timeRange: '',
+                      fromTime: '10:00 AM',
+                      toTime: '12:00 PM',
+                      durationHours: '2',
+                      timeRange: '10:00 AM - 12:00 PM',
                       reason: '',
                     })
                     showToast(
@@ -5250,40 +5274,89 @@ function PassportDashboard({
                     />
                   </label>
                 </div>
-                {leaveDraft.type === 'Permission' && (
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Duration (Hours)
-                      <select
-                        value={leaveDraft.durationHours}
-                        onChange={(e) =>
-                          setLeaveDraft((prev) => ({ ...prev, durationHours: e.target.value }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
-                      >
-                        <option value="0.5">0.5 hr (30 mins)</option>
-                        <option value="1">1 hr</option>
-                        <option value="1.5">1.5 hrs</option>
-                        <option value="2">2 hrs</option>
-                        <option value="2.5">2.5 hrs</option>
-                        <option value="3">3 hrs</option>
-                        <option value="4">4 hrs</option>
-                      </select>
-                    </label>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Time Window (Optional)
-                      <input
-                        type="text"
-                        value={leaveDraft.timeRange}
-                        onChange={(e) =>
-                          setLeaveDraft((prev) => ({ ...prev, timeRange: e.target.value }))
-                        }
-                        placeholder="e.g. 10:00 AM - 12:00 PM"
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
-                      />
-                    </label>
-                  </div>
-                )}
+                {leaveDraft.type === 'Permission' && (() => {
+                  const fromSlot =
+                    PERMISSION_TIME_SLOTS.find((s) => s.label === leaveDraft.fromTime) ||
+                    PERMISSION_TIME_SLOTS[2]
+                  const validToSlots = PERMISSION_TIME_SLOTS.filter((s) => s.mins > fromSlot.mins)
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          From Time
+                          <select
+                            value={leaveDraft.fromTime}
+                            onChange={(e) => {
+                              const nextFrom = e.target.value
+                              const fSlot = PERMISSION_TIME_SLOTS.find((s) => s.label === nextFrom)
+                              const currentTo = PERMISSION_TIME_SLOTS.find(
+                                (s) => s.label === leaveDraft.toTime
+                              )
+                              const nextToSlot =
+                                currentTo && fSlot && currentTo.mins > fSlot.mins
+                                  ? currentTo
+                                  : PERMISSION_TIME_SLOTS.find(
+                                      (s) => fSlot && s.mins > fSlot.mins
+                                    ) || PERMISSION_TIME_SLOTS[PERMISSION_TIME_SLOTS.length - 1]
+                              const hrs =
+                                fSlot && nextToSlot
+                                  ? Math.max(0.5, (nextToSlot.mins - fSlot.mins) / 60)
+                                  : 1
+                              setLeaveDraft((prev) => ({
+                                ...prev,
+                                fromTime: nextFrom,
+                                toTime: nextToSlot.label,
+                                durationHours: String(hrs),
+                                timeRange: `${nextFrom} - ${nextToSlot.label}`,
+                              }))
+                            }}
+                            className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                          >
+                            {PERMISSION_TIME_SLOTS.slice(0, -1).map((s) => (
+                              <option key={s.label} value={s.label}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          To Time
+                          <select
+                            value={leaveDraft.toTime}
+                            onChange={(e) => {
+                              const nextTo = e.target.value
+                              const tSlot = PERMISSION_TIME_SLOTS.find((s) => s.label === nextTo)
+                              const hrs =
+                                fromSlot && tSlot
+                                  ? Math.max(0.5, (tSlot.mins - fromSlot.mins) / 60)
+                                  : 1
+                              setLeaveDraft((prev) => ({
+                                ...prev,
+                                toTime: nextTo,
+                                durationHours: String(hrs),
+                                timeRange: `${prev.fromTime} - ${nextTo}`,
+                              }))
+                            }}
+                            className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                          >
+                            {validToSlots.map((s) => (
+                              <option key={s.label} value={s.label}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px]">
+                        <span className="font-medium text-slate-600">Selected Time Window</span>
+                        <span className="font-bold text-slate-900">
+                          {leaveDraft.fromTime} - {leaveDraft.toTime} ({leaveDraft.durationHours}{' '}
+                          {Number(leaveDraft.durationHours) === 1 ? 'hr' : 'hrs'})
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })()}
                 {(() => {
                   const previewRule = computeLeaveRuleTag(
                     normalizedUserEmail || userEmail,
