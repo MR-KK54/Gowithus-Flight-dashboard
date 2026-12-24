@@ -2023,7 +2023,7 @@ function PassportDashboard({
             id: notifId,
             moduleLabel: req.type || 'Leave Request',
             title: 'Pending Approval',
-            message: `${req.user_name || req.user_email} (${req.date}${req.timeRange ? ` • ${req.timeRange}` : ''}) — ${req.reason}`,
+            message: `${req.user_name || req.user_email} (${String(req.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}${req.timeRange ? ` • ${req.timeRange}` : ''}) — ${req.reason}`,
             receivedAt: req.created_at
               ? new Date(req.created_at).toLocaleString('en-IN', {
                   day: '2-digit',
@@ -5118,12 +5118,13 @@ function PassportDashboard({
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-bold text-slate-900">
-                          {req.type} • {req.date}
+                          {req.type} •{' '}
+                          {String(req.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}
                           {req.timeRange ? ` (${req.timeRange})` : ''}
                         </p>
                         {isSuperAdmin && (
                           <p className="text-[11px] font-medium text-slate-600">
-                            {req.user_name} ({req.user_email})
+                            {req.user_name}
                           </p>
                         )}
                         <p className="mt-1 text-slate-600">{req.reason}</p>
@@ -5140,16 +5141,68 @@ function PassportDashboard({
                         {req.status}
                       </span>
                     </div>
-                    {isSuperAdmin && req.status === 'pending' && (
-                      <div className="mt-2.5 flex items-center gap-2">
+                    {isSuperAdmin && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        {req.status === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextList = leaveRequests.map((r) =>
+                                  r.id === req.id
+                                    ? {
+                                        ...r,
+                                        status: 'approved',
+                                        reviewed_at: new Date().toISOString(),
+                                      }
+                                    : r
+                                )
+                                setLeaveRequests(nextList)
+                                await upsertAppSetting('leave_requests', nextList).catch(() => {})
+                                apiFetch('/api/notifications/broadcast', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ type: 'leave_updated' }),
+                                }).catch(() => {})
+                                showToast(`Approved ${req.type} for ${req.user_name}.`)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                            >
+                              <Check className="h-3 w-3" />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextList = leaveRequests.map((r) =>
+                                  r.id === req.id
+                                    ? {
+                                        ...r,
+                                        status: 'rejected',
+                                        reviewed_at: new Date().toISOString(),
+                                      }
+                                    : r
+                                )
+                                setLeaveRequests(nextList)
+                                await upsertAppSetting('leave_requests', nextList).catch(() => {})
+                                apiFetch('/api/notifications/broadcast', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ type: 'leave_updated' }),
+                                }).catch(() => {})
+                                showToast(`Rejected ${req.type} for ${req.user_name}.`)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+                            >
+                              <X className="h-3 w-3" />
+                              <span>Reject</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={async () => {
-                            const nextList = leaveRequests.map((r) =>
-                              r.id === req.id
-                                ? { ...r, status: 'approved', reviewed_at: new Date().toISOString() }
-                                : r
-                            )
+                            const nextList = leaveRequests.filter((r) => r.id !== req.id)
                             setLeaveRequests(nextList)
                             await upsertAppSetting('leave_requests', nextList).catch(() => {})
                             apiFetch('/api/notifications/broadcast', {
@@ -5157,34 +5210,12 @@ function PassportDashboard({
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ type: 'leave_updated' }),
                             }).catch(() => {})
-                            showToast(`Approved ${req.type} for ${req.user_name}.`)
+                            showToast('Request removed.')
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                         >
-                          <Check className="h-3 w-3" />
-                          <span>Approve</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const nextList = leaveRequests.map((r) =>
-                              r.id === req.id
-                                ? { ...r, status: 'rejected', reviewed_at: new Date().toISOString() }
-                                : r
-                            )
-                            setLeaveRequests(nextList)
-                            await upsertAppSetting('leave_requests', nextList).catch(() => {})
-                            apiFetch('/api/notifications/broadcast', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ type: 'leave_updated' }),
-                            }).catch(() => {})
-                            showToast(`Rejected ${req.type} for ${req.user_name}.`)
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
-                        >
-                          <X className="h-3 w-3" />
-                          <span>Reject</span>
+                          <Trash2 className="h-3 w-3" />
+                          <span>Remove</span>
                         </button>
                       </div>
                     )}
