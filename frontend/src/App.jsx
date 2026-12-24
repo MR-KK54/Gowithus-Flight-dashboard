@@ -6758,31 +6758,51 @@ export default function App() {
       tabChannel.postMessage({ type: 'CLAIM_TAB', tabId, from: instanceId })
     }
 
+    let authReady = false
     const initAuth = async () => {
       if (tabChannel) {
-        await new Promise((resolve) => setTimeout(resolve, 120))
+        await new Promise((resolve) => setTimeout(resolve, 180))
       }
       if (!active) return
       if (duplicateDetected) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+        if (!active) return
+        authReady = true
+        setSession(null)
+        setAuthError('')
+        window.history.replaceState(null, '', '#/login')
         setAuthLoading(false)
         return
       }
       try {
         const { data, error } = await supabase.auth.getSession()
-        if (!active || duplicateDetected) return
+        if (!active) return
+        if (duplicateDetected) {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+          if (!active) return
+          authReady = true
+          setSession(null)
+          setAuthError('')
+          window.history.replaceState(null, '', '#/login')
+          setAuthLoading(false)
+          return
+        }
         if (error) setAuthError(error.message)
         if (isPendingApprovalUser(data.session)) {
           await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
           if (!active) return
+          authReady = true
           setSession(null)
           setAuthError('Your account is pending Admin approval.')
           setAuthLoading(false)
           return
         }
+        authReady = true
         setSession(data.session)
         setAuthLoading(false)
       } catch (error) {
         if (!active) return
+        authReady = true
         setAuthError(error?.message || 'Unable to load your session.')
         setAuthLoading(false)
       }
@@ -6792,9 +6812,9 @@ export default function App() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      if (!active) return
+      if (!active || !authReady) return
       if (isPendingApprovalUser(nextSession)) {
-        await supabase.auth.signOut().catch(() => {})
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
         if (!active) return
         setSession(null)
         setAuthError('Your account is pending Admin approval.')
