@@ -982,41 +982,7 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
         )
         if resp.status_code in (200, 201):
             smtp_verified = bool(record.get("smtp_verified"))
-            created_user = resp.json() if resp.content else {}
-            created_uid = str(created_user.get("id") or "").strip()
             _PENDING_REG_OTPS.pop(clean_email, None)
-
-            if created_uid:
-                origin_base = (
-                    os.getenv("PUBLIC_APP_URL", "").strip()
-                    or str(request.headers.get("origin") or "").strip()
-                    or str(request.base_url)
-                ).rstrip("/")
-                approve_tok = _sign_approval_token(created_uid, clean_email, "approve")
-                deny_tok = _sign_approval_token(created_uid, clean_email, "deny")
-                approve_url = f"{origin_base}/api/auth/admin-approval?{urlencode({'token': approve_tok})}"
-                deny_url = f"{origin_base}/api/auth/admin-approval?{urlencode({'token': deny_tok})}"
-                plain_body, html_body = _build_admin_approval_email(
-                    record["full_name"],
-                    clean_email,
-                    record["contact_no"],
-                    approve_url,
-                    deny_url,
-                )
-                def _dispatch_admin_approval_mail() -> None:
-                    try:
-                        _send_smtp_email(
-                            f"New Staff Registration Approval: {record['full_name']}",
-                            plain_body,
-                            sorted(SUPER_ADMIN_EMAILS),
-                            cc=[],
-                            html_body=html_body,
-                            include_default_cc=False,
-                        )
-                    except Exception as mail_err:
-                        logger.warning("Failed to send admin approval email: %s", mail_err)
-
-                asyncio.create_task(asyncio.to_thread(_dispatch_admin_approval_mail))
 
             return {
                 "created": True,

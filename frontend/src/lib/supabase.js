@@ -632,13 +632,32 @@ export async function apiFetch(input, init = {}) {
 
   const { data, error } = await supabase.auth.getSession()
   if (error) throw error
-  if (!data.session?.access_token) {
+  let activeSession = data.session
+  if (
+    activeSession?.expires_at &&
+    activeSession.expires_at * 1000 < Date.now() + 60000
+  ) {
+    const refreshed = await supabase.auth.refreshSession().catch(() => null)
+    if (refreshed?.data?.session?.access_token) {
+      activeSession = refreshed.data.session
+    }
+  }
+  if (!activeSession?.access_token) {
     throw new Error('Sign in before using the application.')
   }
 
   const headers = new Headers(fetchInit.headers || {})
-  headers.set('Authorization', `Bearer ${data.session.access_token}`)
-  return fetch(url, { ...fetchInit, headers })
+  headers.set('Authorization', `Bearer ${activeSession.access_token}`)
+  const resp = await fetch(url, { ...fetchInit, headers })
+  if (resp.status === 401) {
+    const refreshed = await supabase.auth.refreshSession().catch(() => null)
+    const freshToken = refreshed?.data?.session?.access_token
+    if (freshToken && freshToken !== activeSession.access_token) {
+      headers.set('Authorization', `Bearer ${freshToken}`)
+      return fetch(url, { ...fetchInit, headers })
+    }
+  }
+  return resp
 }
 
 const TABLE = 'passport_records'
