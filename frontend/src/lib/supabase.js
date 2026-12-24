@@ -39,10 +39,26 @@ const authStorage =
         },
       }
 
+function getTabId() {
+  if (typeof window === 'undefined') return 'ssr'
+  let id = window.sessionStorage.getItem('gowithus_tab_id')
+  if (!id) {
+    id =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`
+    window.sessionStorage.setItem('gowithus_tab_id', id)
+  }
+  return id
+}
+
+export const TAB_AUTH_STORAGE_KEY = `gowithus-auth-${getTabId()}`
+
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseKey, {
       auth: {
         storage: authStorage,
+        storageKey: TAB_AUTH_STORAGE_KEY,
         persistSession: true,
         autoRefreshToken: true,
       },

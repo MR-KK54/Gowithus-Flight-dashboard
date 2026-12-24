@@ -6835,6 +6835,7 @@ export default function App() {
   const [session, setSession] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [authError, setAuthError] = useState('')
+  const duplicateBlockedRef = useRef(false)
 
   useEffect(() => {
     if (!authLoading && !session && typeof window !== 'undefined') {
@@ -6873,6 +6874,7 @@ export default function App() {
     let duplicateDetected = false
     const clearDuplicateTabSession = async () => {
       duplicateDetected = true
+      duplicateBlockedRef.current = true
       const freshId =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
@@ -6881,7 +6883,7 @@ export default function App() {
       window.sessionStorage.setItem('gowithus_tab_id', freshId)
       for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
         const k = window.sessionStorage.key(i)
-        if (k && k.includes('auth-token')) {
+        if (k && (k.includes('auth-token') || k.startsWith('gowithus-auth-'))) {
           window.sessionStorage.removeItem(k)
         }
       }
@@ -6961,6 +6963,7 @@ export default function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
       if (!active || !authReady) return
+      if (duplicateBlockedRef.current) return
       if (isPendingApprovalUser(nextSession)) {
         await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
         if (!active) return
@@ -6983,6 +6986,7 @@ export default function App() {
 
   const handleSignIn = async (email, password) => {
     if (!supabase) return
+    duplicateBlockedRef.current = false
     const { data, error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) {
       setAuthError(error.message)
