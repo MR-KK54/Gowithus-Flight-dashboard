@@ -659,6 +659,7 @@ function PassportDashboard({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
   const [profileModalTab, setProfileModalTab] = useState('company')
+  const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false)
   const [profileDraft, setProfileDraft] = useState(DEFAULT_COMPANY_PROFILE)
   const [newUserForm, setNewUserForm] = useState({
     userName: '',
@@ -4714,24 +4715,6 @@ function PassportDashboard({
               >
                 Company Profile
               </button>
-              {isSuperAdmin && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileModalTab('user')
-                      setNewUserFeedback(null)
-                    }}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                      profileModalTab === 'user'
-                        ? 'bg-[#2474E5] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    + Add User
-                  </button>
-                </>
-              )}
             </div>
 
             {profileModalTab === 'company' ? (
@@ -5321,8 +5304,28 @@ function PassportDashboard({
                   </button>
                 </div>
               </div>
-            ) : (
-              <form
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {isAddUserModalOpen && isSuperAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-5 w-5 text-[#2474E5]" />
+                <h2 className="text-base font-bold text-slate-900">Add New User</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddUserModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
                 autoComplete="off"
                 onSubmit={async (e) => {
                   e.preventDefault()
@@ -5534,10 +5537,14 @@ function PassportDashboard({
                 <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
                   <button
                     type="button"
-                    onClick={() => setIsProfileModalOpen(false)}
+                    onClick={() => {
+                      setIsAddUserModalOpen(false)
+                      setSettingsTab('users')
+                      setIsSettingsModalOpen(true)
+                    }}
                     className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    Close
+                    Back to Settings
                   </button>
                   <button
                     type="submit"
@@ -5549,7 +5556,6 @@ function PassportDashboard({
                   </button>
                 </div>
               </form>
-            )}
           </div>
         </div>
       )}
@@ -5917,9 +5923,8 @@ function PassportDashboard({
                     type="button"
                     onClick={() => {
                       setIsSettingsModalOpen(false)
-                      setProfileModalTab('add_user')
                       setNewUserFeedback(null)
-                      setIsProfileModalOpen(true)
+                      setIsAddUserModalOpen(true)
                     }}
                     className="inline-flex items-center gap-1 rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8]"
                   >
