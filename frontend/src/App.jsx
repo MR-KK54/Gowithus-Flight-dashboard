@@ -17,7 +17,6 @@ import {
   FileCheck2,
   FileText,
   FileUp,
-  Globe,
   Hotel,
   Layers,
   LayoutDashboard,
@@ -3416,21 +3415,6 @@ function PassportDashboard({
                 </span>
               </button>
               )}
-
-              <a
-                href="https://gowithus.in/"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium text-slate-700 transition hover:bg-slate-200/60 hover:text-[#2474E5]"
-                title="Open https://gowithus.in/"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Globe className="h-4 w-4 text-[#2474E5]" />
-                  <span>GoWithUs Website</span>
-                </span>
-                <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
-              </a>
             </nav>
           </div>
 
