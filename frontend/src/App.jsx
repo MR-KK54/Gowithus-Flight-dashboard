@@ -477,9 +477,18 @@ function PassportDashboard({
     return () => window.clearInterval(intervalId)
   }, [isSuperAdmin, loadTeamUsers])
 
+  const slideNotifSeenKey = `gowithus_slide_seen_${userId}`
   const [slideNotif, setSlideNotif] = useState(null)
   const slideNotifQueueRef = useRef([])
-  const slideNotifSeenRef = useRef(new Set())
+  const slideNotifSeenRef = useRef(null)
+  if (slideNotifSeenRef.current === null) {
+    try {
+      const raw = window.sessionStorage.getItem(slideNotifSeenKey)
+      slideNotifSeenRef.current = new Set(raw ? JSON.parse(raw) : [])
+    } catch {
+      slideNotifSeenRef.current = new Set()
+    }
+  }
   const slideNotifTimerRef = useRef(null)
   const [activeTab, setActiveTab] = useState(() => {
     try {
@@ -2098,6 +2107,14 @@ function PassportDashboard({
       }
       const next = slideNotifQueueRef.current.shift()
       slideNotifSeenRef.current.add(next.id)
+      try {
+        window.sessionStorage.setItem(
+          slideNotifSeenKey,
+          JSON.stringify(Array.from(slideNotifSeenRef.current))
+        )
+      } catch {
+        // Ignore sessionStorage errors
+      }
       setSlideNotif(next)
       slideNotifTimerRef.current = window.setTimeout(() => {
         showNextSlide()
@@ -2159,44 +2176,52 @@ function PassportDashboard({
         </div>
       )}
 
-      {/* 5-Second Slide-In Notification for Notification Box Items */}
+      {/* 5-Second Top-Center Slide-In Notification Shade */}
       {slideNotif && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.28)] ring-1 ring-blue-200/70 transition-all duration-300">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#2474E5]">
-                <Bell className="h-3 w-3" />
-                {slideNotif.moduleLabel}
-              </span>
-              {slideNotif.badgeLabel && (
-                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                  {slideNotif.badgeLabel}
+        <div className="fixed left-1/2 top-14 z-50 w-[min(92vw,440px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-blue-200/90 bg-white/95 shadow-[0_24px_60px_-12px_rgba(15,23,42,0.35)] backdrop-blur-md transition-all duration-300">
+          <div className="h-1 w-full bg-gradient-to-r from-[#2474E5] via-[#0EA5E9] to-[#10B981]" />
+          <div className="p-3.5 sm:px-4 sm:py-3">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#2474E5] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-2xs">
+                  <Bell className="h-3 w-3" />
+                  {slideNotif.moduleLabel}
                 </span>
-              )}
+                {slideNotif.badgeLabel && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                    {slideNotif.badgeLabel}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSlideNotif(null)}
+                aria-label="Dismiss notification"
+                className="rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
             <button
               type="button"
-              onClick={() => setSlideNotif(null)}
-              aria-label="Dismiss notification"
-              className="rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              onClick={() => {
+                const fn = slideNotif.onClick
+                setSlideNotif(null)
+                if (fn) fn()
+              }}
+              className="mt-2 flex w-full items-center justify-between gap-3 text-left"
             >
-              <X className="h-3.5 w-3.5" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-bold text-slate-900">{slideNotif.title}</p>
+                <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">
+                  {slideNotif.message}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#2474E5]">
+                View
+              </span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const fn = slideNotif.onClick
-              setSlideNotif(null)
-              if (fn) fn()
-            }}
-            className="mt-1.5 block w-full text-left"
-          >
-            <p className="text-xs font-bold text-slate-900">{slideNotif.title}</p>
-            <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">
-              {slideNotif.message}
-            </p>
-          </button>
         </div>
       )}
 
