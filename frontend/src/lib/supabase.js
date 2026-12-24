@@ -152,6 +152,7 @@ export async function fetchTeamUsers() {
   }
 
   let syncedFromBackend = false
+  const backendEmails = new Set()
   try {
     const resp = await apiFetch('/api/admin/list-users')
     if (resp.ok) {
@@ -161,6 +162,7 @@ export async function fetchTeamUsers() {
         json.users.forEach((row) => {
           const normalized = normalizeTeamUser(row)
           if (normalized.email) {
+            backendEmails.add(normalized.email)
             const existing = mergedMap.get(normalized.email)
             mergedMap.set(normalized.email, {
               ...(existing || {}),
@@ -176,6 +178,14 @@ export async function fetchTeamUsers() {
     }
   } catch {
     // ignore backend fallback error
+  }
+
+  if (syncedFromBackend) {
+    for (const em of Array.from(mergedMap.keys())) {
+      if (!backendEmails.has(em)) {
+        mergedMap.delete(em)
+      }
+    }
   }
 
   const merged = Array.from(mergedMap.values())

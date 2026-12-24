@@ -480,7 +480,11 @@ function PassportDashboard({
     if (unseen.length > 0) {
       unseen.forEach((u) => alertedPendingEmailsRef.current.add(u.email))
       const names = unseen.map((u) => u.full_name || u.email).join(', ')
-      showToast(`Pending Admin approval: ${names}. Open the notification bell to Approve or Reject.`)
+      showToast(
+        `New registration waiting for Admin approval: ${names}. Open Notifications to Approve or Reject.`,
+        'success',
+        5000
+      )
     }
     const pendingSet = new Set(pending.map((u) => u.email))
     for (const em of Array.from(alertedPendingEmailsRef.current)) {
@@ -1161,11 +1165,11 @@ function PassportDashboard({
 
   const fileInputRef = useRef(null)
 
-  const showToast = useCallback((message, type = 'success') => {
+  const showToast = useCallback((message, type = 'success', durationMs = 3200) => {
     setToast({ message, type })
     setTimeout(() => {
       setToast((curr) => (curr?.message === message ? null : curr))
-    }, 3200)
+    }, durationMs)
   }, [])
 
   useEffect(() => {
@@ -1956,38 +1960,6 @@ function PassportDashboard({
               } catch (err) {
                 showToast(err?.message || 'Failed to reject user.', 'error')
               }
-            },
-          })
-        } else if (!SUPER_ADMIN_EMAILS.includes(u.email)) {
-          const notifId = `approved-user-${u.email}`
-          list.push({
-            id: notifId,
-            moduleLabel: 'User Approval',
-            title: 'Approved',
-            message: `${u.full_name || u.email} (${u.email}${u.contact_no ? ` • ${u.contact_no}` : ''}) — Approved access.`,
-            receivedAt: u.updated_at
-              ? new Date(u.updated_at).toLocaleString('en-IN', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : getNotifReceivedAt(notifId),
-            actionLabel: 'View Details',
-            onAction: () => {
-              setIsNotificationOpen(false)
-              setSettingsTab('users')
-              setNewUserFeedback(null)
-              setUserEditFeedback(null)
-              setEditingUserEmail(u.email)
-              setEditUserDraft({
-                ...u,
-                modules: Array.isArray(u.modules) ? [...u.modules] : [...ALL_MODULE_IDS],
-                approved: u.approved !== false,
-              })
-              loadTeamUsers()
-              setIsSettingsModalOpen(true)
             },
           })
         }
