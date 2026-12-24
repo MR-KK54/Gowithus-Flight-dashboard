@@ -1925,9 +1925,9 @@ function PassportDashboard({
                 setDismissedNotifIds((prev) =>
                   prev.includes(notifId) ? prev : [...prev, notifId]
                 )
-                showToast(`Declined registration for ${u.full_name || u.email}.`)
+                showToast(`Rejected registration for ${u.full_name || u.email}.`)
               } catch (err) {
-                showToast(err?.message || 'Failed to decline user.', 'error')
+                showToast(err?.message || 'Failed to reject user.', 'error')
               }
             },
           })
@@ -1963,7 +1963,10 @@ function PassportDashboard({
         }
       }
     }
-    return list.filter((item) => !dismissedNotifIds.includes(item.id))
+    return list.filter(
+      (item) =>
+        item.id.startsWith('pending-user-') || !dismissedNotifIds.includes(item.id)
+    )
   })()
   const unreadNotificationCount =
     flightAlerts.filter((a) => !readNotifIds.includes(a.key)).length +
@@ -2624,6 +2627,7 @@ function PassportDashboard({
                                     {item.badgeLabel || item.title}
                                   </span>
                                 </div>
+                                {!item.id.startsWith('pending-user-') && (
                                 <div className="flex items-center gap-1">
                                   <button
                                     type="button"
@@ -2651,6 +2655,7 @@ function PassportDashboard({
                                     <X className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
+                                )}
                               </div>
                               <button
                                 type="button"
@@ -2685,7 +2690,7 @@ function PassportDashboard({
                                       className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-red-700"
                                     >
                                       <X className="h-3 w-3" />
-                                      <span>Decline</span>
+                                      <span>Reject</span>
                                     </button>
                                   )}
                                 </div>

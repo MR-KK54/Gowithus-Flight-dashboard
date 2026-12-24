@@ -53,7 +53,8 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
   const [isEditingEmail, setIsEditingEmail] = useState(() => !email)
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [authMode, setAuthMode] = useState('signin') // 'signin' | 'register' | 'forgot'
+  const [authMode, setAuthMode] = useState('signin') // 'signin' | 'register' | 'forgot' | 'pending_approval'
+  const [pendingApprovalInfo, setPendingApprovalInfo] = useState(null)
   const [regGivenName, setRegGivenName] = useState('')
   const [regSurname, setRegSurname] = useState('')
   const [regEmail, setRegEmail] = useState('')
@@ -193,20 +194,24 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
               {authMode === 'register'
                 ? 'Register'
-                : authMode === 'forgot'
-                  ? 'Reset password'
-                  : 'Sign in'}
+                : authMode === 'pending_approval'
+                  ? 'Pending Admin Approval'
+                  : authMode === 'forgot'
+                    ? 'Reset password'
+                    : 'Sign in'}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               {authMode === 'register'
                 ? regStep === 'otp'
                   ? `Enter the 6-digit OTP sent to ${regEmail}`
                   : 'Verify your email with OTP to create your account'
-                : authMode === 'forgot'
-                  ? forgotStep === 'email'
-                    ? 'Enter your email address to receive a 6-digit OTP'
-                    : `Enter the 6-digit OTP sent to ${forgotEmail}`
-                  : `to access ${branding.companyName}`}
+                : authMode === 'pending_approval'
+                  ? 'Your registration has been submitted for Admin review'
+                  : authMode === 'forgot'
+                    ? forgotStep === 'email'
+                      ? 'Enter your email address to receive a 6-digit OTP'
+                      : `Enter the 6-digit OTP sent to ${forgotEmail}`
+                    : `to access ${branding.companyName}`}
             </p>
           </div>
 
@@ -425,6 +430,60 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                 </div>
               </form>
             )
+          ) : authMode === 'pending_approval' ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-1 text-xs text-slate-700">
+                    <p className="font-bold text-slate-900">
+                      Waiting for Super Admin Approval
+                    </p>
+                    <p className="leading-relaxed text-slate-600">
+                      Your email has been verified and an approval request has been sent to the Admin. You can sign in once the Admin approves your account.
+                    </p>
+                  </div>
+                </div>
+                {pendingApprovalInfo && (
+                  <div className="mt-3 space-y-1 rounded-lg border border-amber-200/80 bg-white px-3 py-2.5 text-xs text-slate-700">
+                    <p>
+                      <span className="font-semibold text-slate-500">Name:</span>{' '}
+                      <span className="font-semibold text-slate-900">
+                        {pendingApprovalInfo.fullName}
+                      </span>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-500">Email:</span>{' '}
+                      <span className="font-semibold text-slate-900">
+                        {pendingApprovalInfo.email}
+                      </span>
+                    </p>
+                    {pendingApprovalInfo.contactNo && (
+                      <p>
+                        <span className="font-semibold text-slate-500">Mobile:</span>{' '}
+                        <span className="font-semibold text-slate-900">
+                          {pendingApprovalInfo.contactNo}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingApprovalInfo(null)
+                  setResetMessage('')
+                  setLocalError('')
+                  setAuthMode('signin')
+                }}
+                className="flex w-full items-center justify-center rounded-md bg-[#159AFF] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0D89EB]"
+              >
+                Back to Sign in
+              </button>
+            </div>
           ) : authMode === 'register' ? (
             regStep === 'otp' ? (
               <form
@@ -437,18 +496,24 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                   setResetMessage('')
                   setIsSubmitting(true)
                   try {
-                    const res = await verifyRegistrationOtp({
+                    const submittedFullName = [regGivenName.trim(), regSurname.trim()]
+                      .filter(Boolean)
+                      .join(' ')
+                      .trim()
+                    const submittedEmail = regEmail.trim().toLowerCase()
+                    const submittedContactNo = regContactNo.trim()
+                    await verifyRegistrationOtp({
                       givenName: regGivenName,
                       surname: regSurname,
                       email: regEmail,
                       contactNo: regContactNo,
                       otp: regOtp,
                     })
-                    setResetMessage(
-                      res?.smtp_host
-                        ? `Account created (${res.smtp_host}:${res.smtp_port}) and sent for Admin approval. You can sign in once approved.`
-                        : 'Account created and sent for Admin approval. You can sign in once approved.'
-                    )
+                    setPendingApprovalInfo({
+                      fullName: submittedFullName || submittedEmail,
+                      email: submittedEmail,
+                      contactNo: submittedContactNo,
+                    })
                     setRegGivenName('')
                     setRegSurname('')
                     setRegEmail('')
@@ -456,7 +521,8 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                     setRegPassword('')
                     setRegOtp('')
                     setRegStep('form')
-                    setAuthMode('signin')
+                    setResetMessage('')
+                    setAuthMode('pending_approval')
                   } catch (err) {
                     setLocalError(err?.message || 'Invalid OTP or registration failed.')
                   } finally {

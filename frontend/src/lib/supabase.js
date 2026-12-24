@@ -134,23 +134,6 @@ export async function fetchTeamUsers() {
   const mergedMap = new Map()
   localUsers.forEach((u) => mergedMap.set(u.email, u))
 
-  let syncedFromBackend = false
-  try {
-    const resp = await apiFetch('/api/admin/list-users')
-    if (resp.ok) {
-      const json = await resp.json().catch(() => ({}))
-      if (Array.isArray(json.users) && json.users.length > 0) {
-        syncedFromBackend = true
-        json.users.forEach((row) => {
-          const normalized = normalizeTeamUser(row)
-          if (normalized.email) mergedMap.set(normalized.email, normalized)
-        })
-      }
-    }
-  } catch {
-    // ignore backend fallback error
-  }
-
   let syncedFromTable = false
   try {
     const { data, error } = await supabase
@@ -166,6 +149,33 @@ export async function fetchTeamUsers() {
     }
   } catch {
     // ignore table error
+  }
+
+  let syncedFromBackend = false
+  try {
+    const resp = await apiFetch('/api/admin/list-users')
+    if (resp.ok) {
+      const json = await resp.json().catch(() => ({}))
+      if (Array.isArray(json.users) && json.users.length > 0) {
+        syncedFromBackend = true
+        json.users.forEach((row) => {
+          const normalized = normalizeTeamUser(row)
+          if (normalized.email) {
+            const existing = mergedMap.get(normalized.email)
+            mergedMap.set(normalized.email, {
+              ...(existing || {}),
+              ...normalized,
+              modules:
+                existing?.modules?.length
+                  ? existing.modules
+                  : normalized.modules,
+            })
+          }
+        })
+      }
+    }
+  } catch {
+    // ignore backend fallback error
   }
 
   const merged = Array.from(mergedMap.values())
@@ -420,7 +430,7 @@ export async function verifyRegistrationOtp({ givenName, surname, email, contact
     contact_no: (contactNo || '').trim(),
     role: 'staff',
     modules: [...ALL_MODULE_IDS],
-    approved: true,
+    approved: false,
   })
   return data
 }
