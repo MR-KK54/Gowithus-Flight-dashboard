@@ -6689,6 +6689,14 @@ export default function App() {
   const [authError, setAuthError] = useState('')
 
   useEffect(() => {
+    if (!authLoading && !session && typeof window !== 'undefined') {
+      if (window.location.hash !== '#/login') {
+        window.history.replaceState(null, '', '#/login')
+      }
+    }
+  }, [authLoading, session])
+
+  useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setAuthLoading(false)
       return undefined
@@ -6703,6 +6711,45 @@ export default function App() {
     }
 
     let active = true
+    const instanceId =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`
+    let tabId = window.sessionStorage.getItem('gowithus_tab_id')
+    if (!tabId) {
+      tabId = instanceId
+      window.sessionStorage.setItem('gowithus_tab_id', tabId)
+    }
+
+    let tabChannel = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      tabChannel = new BroadcastChannel('gowithus_tab_session_guard')
+      tabChannel.onmessage = (ev) => {
+        const msg = ev?.data
+        if (!msg || msg.from === instanceId) return
+        if (msg.type === 'CLAIM_TAB' && msg.tabId === tabId) {
+          tabChannel.postMessage({ type: 'TAB_IN_USE', tabId, from: instanceId })
+        } else if (msg.type === 'TAB_IN_USE' && msg.tabId === tabId && active) {
+          const freshId =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `${Date.now()}-${Math.random()}`
+          tabId = freshId
+          window.sessionStorage.setItem('gowithus_tab_id', freshId)
+          for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+            const k = window.sessionStorage.key(i)
+            if (k && k.includes('auth-token')) {
+              window.sessionStorage.removeItem(k)
+            }
+          }
+          setSession(null)
+          setAuthError('')
+          window.history.replaceState(null, '', '#/login')
+        }
+      }
+      tabChannel.postMessage({ type: 'CLAIM_TAB', tabId, from: instanceId })
+    }
+
     supabase.auth.getSession()
       .then(async ({ data, error }) => {
         if (!active) return
@@ -6743,6 +6790,7 @@ export default function App() {
 
     return () => {
       active = false
+      tabChannel?.close()
       subscription.unsubscribe()
     }
   }, [])
