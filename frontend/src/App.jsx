@@ -577,9 +577,36 @@ function PassportDashboard({
   const [leaveDraft, setLeaveDraft] = useState({
     type: 'Leave Request',
     date: '',
+    durationHours: '1',
     timeRange: '',
     reason: '',
   })
+  const getMonthlyLeaveStats = (emailVal, dateVal, excludeId = '') => {
+    const cleanEm = String(emailVal || '').trim().toLowerCase()
+    const monthKey = String(dateVal || new Date().toISOString().slice(0, 10)).slice(0, 7)
+    let leavesUsed = 0
+    let permissionHoursUsed = 0
+    for (const r of leaveRequests) {
+      if (excludeId && r.id === excludeId) continue
+      if (r.status === 'rejected') continue
+      if (String(r.user_email || '').trim().toLowerCase() !== cleanEm) continue
+      if (String(r.date || '').slice(0, 7) !== monthKey) continue
+      if (r.type === 'Permission') {
+        permissionHoursUsed += Number(r.durationHours || 1) || 0
+      } else {
+        leavesUsed += 1
+      }
+    }
+    return { monthKey, leavesUsed, permissionHoursUsed }
+  }
+  const computeLeaveRuleTag = (emailVal, typeVal, dateVal, durationHrs, excludeId = '') => {
+    const { leavesUsed, permissionHoursUsed } = getMonthlyLeaveStats(emailVal, dateVal, excludeId)
+    if (typeVal === 'Leave Request' && leavesUsed >= 1) return 'LOP'
+    if (typeVal === 'Permission' && permissionHoursUsed + (Number(durationHrs || 0) || 0) > 2) {
+      return 'Half Day Leave'
+    }
+    return ''
+  }
   const [isSavingLeave, setIsSavingLeave] = useState(false)
   const loadLeaveRequests = useCallback(async () => {
     try {
@@ -2023,7 +2050,7 @@ function PassportDashboard({
             id: notifId,
             moduleLabel: req.type || 'Leave Request',
             title: 'Pending Approval',
-            message: `${req.user_name || req.user_email} (${String(req.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}${req.timeRange ? ` • ${req.timeRange}` : ''}) — ${req.reason}`,
+            message: `${req.user_name || req.user_email} (${String(req.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}${req.timeRange ? ` • ${req.timeRange}` : ''})${req.rule_tag ? ` [${req.rule_tag}]` : ''} — ${req.reason}`,
             receivedAt: req.created_at
               ? new Date(req.created_at).toLocaleString('en-IN', {
                   day: '2-digit',
@@ -4996,6 +5023,38 @@ function PassportDashboard({
               </button>
             </div>
 
+            <div className="mb-3 rounded-xl border border-blue-200/80 bg-blue-50/70 px-3.5 py-2.5 text-[11px] text-slate-700">
+              <p className="font-bold text-[#1D63C8]">Company Leave &amp; Permission Rules</p>
+              <p className="mt-0.5 text-slate-600">
+                Leave: <span className="font-semibold text-slate-800">1 day/month</span> (more than 1 ={' '}
+                <span className="font-bold text-red-600">LOP</span>) • Permission:{' '}
+                <span className="font-semibold text-slate-800">2 hrs/month total</span> (more than 2 hrs ={' '}
+                <span className="font-bold text-amber-700">Half Day Leave</span>)
+              </p>
+              {!isSuperAdmin && (() => {
+                const stats = getMonthlyLeaveStats(
+                  normalizedUserEmail || userEmail,
+                  leaveDraft.date
+                )
+                return (
+                  <p className="mt-1 font-semibold text-slate-800">
+                    This Month ({stats.monthKey}): Leaves{' '}
+                    <span className={stats.leavesUsed >= 1 ? 'text-red-600' : 'text-emerald-700'}>
+                      {stats.leavesUsed}/1 day
+                    </span>{' '}
+                    • Permission{' '}
+                    <span
+                      className={
+                        stats.permissionHoursUsed >= 2 ? 'text-amber-700' : 'text-emerald-700'
+                      }
+                    >
+                      {stats.permissionHoursUsed}/2 hrs
+                    </span>
+                  </p>
+                )
+              })()}
+            </div>
+
             {!isSuperAdmin && (
               <form
                 onSubmit={async (e) => {
@@ -5003,14 +5062,34 @@ function PassportDashboard({
                   if (!leaveDraft.date.trim() || !leaveDraft.reason.trim()) return
                   setIsSavingLeave(true)
                   try {
+                    const submitterEmail = normalizedUserEmail || userEmail
+                    const ruleTag = computeLeaveRuleTag(
+                      submitterEmail,
+                      leaveDraft.type,
+                      leaveDraft.date.trim(),
+                      leaveDraft.durationHours
+                    )
                     const entry = {
                       id: `lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                       type: leaveDraft.type,
                       date: leaveDraft.date.trim(),
-                      timeRange: leaveDraft.timeRange.trim(),
+                      durationHours:
+                        leaveDraft.type === 'Permission'
+                          ? Number(leaveDraft.durationHours || 1)
+                          : undefined,
+                      timeRange:
+                        leaveDraft.type === 'Permission'
+                          ? [
+                              leaveDraft.durationHours ? `${leaveDraft.durationHours} hr(s)` : '',
+                              leaveDraft.timeRange.trim(),
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')
+                          : '',
+                      rule_tag: ruleTag,
                       reason: leaveDraft.reason.trim(),
-                      user_email: normalizedUserEmail || userEmail,
-                      user_name: displayUserName || userName || normalizedUserEmail,
+                      user_email: submitterEmail,
+                      user_name: displayUserName || userName || submitterEmail,
                       status: 'pending',
                       created_at: new Date().toISOString(),
                     }
@@ -5025,10 +5104,15 @@ function PassportDashboard({
                     setLeaveDraft({
                       type: 'Leave Request',
                       date: '',
+                      durationHours: '1',
                       timeRange: '',
                       reason: '',
                     })
-                    showToast(`${entry.type} submitted for Admin approval.`)
+                    showToast(
+                      ruleTag
+                        ? `${entry.type} submitted (${ruleTag}) for Admin approval.`
+                        : `${entry.type} submitted for Admin approval.`
+                    )
                   } catch (err) {
                     showToast(err?.message || 'Failed to submit request.', 'error')
                   } finally {
@@ -5065,19 +5149,61 @@ function PassportDashboard({
                   </label>
                 </div>
                 {leaveDraft.type === 'Permission' && (
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Time / Duration
-                    <input
-                      type="text"
-                      value={leaveDraft.timeRange}
-                      onChange={(e) =>
-                        setLeaveDraft((prev) => ({ ...prev, timeRange: e.target.value }))
-                      }
-                      placeholder="e.g. 10:00 AM - 12:00 PM (2 hrs)"
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
-                    />
-                  </label>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Duration (Hours)
+                      <select
+                        value={leaveDraft.durationHours}
+                        onChange={(e) =>
+                          setLeaveDraft((prev) => ({ ...prev, durationHours: e.target.value }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                      >
+                        <option value="0.5">0.5 hr (30 mins)</option>
+                        <option value="1">1 hr</option>
+                        <option value="1.5">1.5 hrs</option>
+                        <option value="2">2 hrs</option>
+                        <option value="2.5">2.5 hrs</option>
+                        <option value="3">3 hrs</option>
+                        <option value="4">4 hrs</option>
+                      </select>
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Time Window (Optional)
+                      <input
+                        type="text"
+                        value={leaveDraft.timeRange}
+                        onChange={(e) =>
+                          setLeaveDraft((prev) => ({ ...prev, timeRange: e.target.value }))
+                        }
+                        placeholder="e.g. 10:00 AM - 12:00 PM"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                      />
+                    </label>
+                  </div>
                 )}
+                {(() => {
+                  const previewRule = computeLeaveRuleTag(
+                    normalizedUserEmail || userEmail,
+                    leaveDraft.type,
+                    leaveDraft.date,
+                    leaveDraft.durationHours
+                  )
+                  if (!previewRule) return null
+                  return (
+                    <div
+                      className={`rounded-lg px-3 py-2 text-[11px] font-semibold ${
+                        previewRule === 'LOP'
+                          ? 'border border-red-200 bg-red-50 text-red-700'
+                          : 'border border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {previewRule === 'LOP'
+                        ? 'Note: You have already used your 1 monthly Leave. This request will be marked as LOP (Loss of Pay).'
+                        : 'Note: This exceeds the 2 hrs/month Permission limit and will be marked as Half Day Leave.'}
+                    </div>
+                  )
+                })()}
                 <label className="block text-xs font-semibold text-slate-700">
                   Reason
                   <textarea
@@ -5117,11 +5243,24 @@ function PassportDashboard({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="font-bold text-slate-900">
-                          {req.type} •{' '}
-                          {String(req.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}
-                          {req.timeRange ? ` (${req.timeRange})` : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-slate-900">
+                            {req.type} •{' '}
+                            {String(req.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}
+                            {req.timeRange ? ` (${req.timeRange})` : ''}
+                          </p>
+                          {req.rule_tag && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                req.rule_tag === 'LOP'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {req.rule_tag}
+                            </span>
+                          )}
+                        </div>
                         {isSuperAdmin && (
                           <p className="text-[11px] font-medium text-slate-600">
                             {req.user_name}
