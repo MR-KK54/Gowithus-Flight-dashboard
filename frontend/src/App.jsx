@@ -6722,6 +6722,28 @@ export default function App() {
     }
 
     let tabChannel = null
+    let duplicateDetected = false
+    const clearDuplicateTabSession = async () => {
+      duplicateDetected = true
+      const freshId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random()}`
+      tabId = freshId
+      window.sessionStorage.setItem('gowithus_tab_id', freshId)
+      for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+        const k = window.sessionStorage.key(i)
+        if (k && k.includes('auth-token')) {
+          window.sessionStorage.removeItem(k)
+        }
+      }
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+      if (!active) return
+      setSession(null)
+      setAuthError('')
+      window.history.replaceState(null, '', '#/login')
+    }
+
     if (typeof BroadcastChannel !== 'undefined') {
       tabChannel = new BroadcastChannel('gowithus_tab_session_guard')
       tabChannel.onmessage = (ev) => {
@@ -6730,32 +6752,27 @@ export default function App() {
         if (msg.type === 'CLAIM_TAB' && msg.tabId === tabId) {
           tabChannel.postMessage({ type: 'TAB_IN_USE', tabId, from: instanceId })
         } else if (msg.type === 'TAB_IN_USE' && msg.tabId === tabId && active) {
-          const freshId =
-            typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `${Date.now()}-${Math.random()}`
-          tabId = freshId
-          window.sessionStorage.setItem('gowithus_tab_id', freshId)
-          for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
-            const k = window.sessionStorage.key(i)
-            if (k && k.includes('auth-token')) {
-              window.sessionStorage.removeItem(k)
-            }
-          }
-          setSession(null)
-          setAuthError('')
-          window.history.replaceState(null, '', '#/login')
+          clearDuplicateTabSession()
         }
       }
       tabChannel.postMessage({ type: 'CLAIM_TAB', tabId, from: instanceId })
     }
 
-    supabase.auth.getSession()
-      .then(async ({ data, error }) => {
-        if (!active) return
+    const initAuth = async () => {
+      if (tabChannel) {
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      }
+      if (!active) return
+      if (duplicateDetected) {
+        setAuthLoading(false)
+        return
+      }
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        if (!active || duplicateDetected) return
         if (error) setAuthError(error.message)
         if (isPendingApprovalUser(data.session)) {
-          await supabase.auth.signOut().catch(() => {})
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
           if (!active) return
           setSession(null)
           setAuthError('Your account is pending Admin approval.')
@@ -6764,12 +6781,13 @@ export default function App() {
         }
         setSession(data.session)
         setAuthLoading(false)
-      })
-      .catch((error) => {
+      } catch (error) {
         if (!active) return
-        setAuthError(error.message || 'Unable to load your session.')
+        setAuthError(error?.message || 'Unable to load your session.')
         setAuthLoading(false)
-      })
+      }
+    }
+    initAuth()
 
     const {
       data: { subscription },
