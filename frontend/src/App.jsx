@@ -260,6 +260,8 @@ const COMPANY_PROFILE_KEY = 'gowithus_company_profile'
 const DEFAULT_COMPANY_PROFILE = {
   companyName: 'Go With Us Holidays',
   shortName: 'GoWithUs',
+  mobile: '',
+  address: '',
   logoUrl: '/gowithus-logo.png',
 }
 
@@ -4745,9 +4747,11 @@ function PassportDashboard({
                       <p className="truncate text-sm font-bold text-slate-900">
                         {profileDraft.companyName || 'Company Name'}
                       </p>
-                      <p className="truncate text-xs text-slate-500">
-                        Profile badge: {profileDraft.shortName || profileDraft.companyName || 'Company'}
-                      </p>
+                      {(profileDraft.mobile || profileDraft.address) && (
+                        <p className="truncate text-xs text-slate-500">
+                          {[profileDraft.mobile, profileDraft.address].filter(Boolean).join(' • ')}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -4765,14 +4769,27 @@ function PassportDashboard({
                   </label>
 
                   <label className="block text-xs font-semibold text-slate-700">
-                    Profile Short Name
+                    Mobile Number
                     <input
-                      type="text"
-                      value={profileDraft.shortName}
+                      type="tel"
+                      value={profileDraft.mobile || ''}
                       onChange={(e) =>
-                        setProfileDraft((prev) => ({ ...prev, shortName: e.target.value }))
+                        setProfileDraft((prev) => ({ ...prev, mobile: e.target.value }))
                       }
-                      placeholder="Short label shown in top bar"
+                      placeholder="Enter company mobile number"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500"
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Address
+                    <textarea
+                      rows={2}
+                      value={profileDraft.address || ''}
+                      onChange={(e) =>
+                        setProfileDraft((prev) => ({ ...prev, address: e.target.value }))
+                      }
+                      placeholder="Enter company address"
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500"
                     />
                   </label>
@@ -4800,13 +4817,6 @@ function PassportDashboard({
                           }}
                         />
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => setProfileDraft(DEFAULT_COMPANY_PROFILE)}
-                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                      >
-                        Reset Default
-                      </button>
                     </div>
                   </div>
                 </div>
@@ -4825,6 +4835,8 @@ function PassportDashboard({
                       const cleaned = {
                         companyName: (profileDraft.companyName || '').trim() || DEFAULT_COMPANY_PROFILE.companyName,
                         shortName: (profileDraft.shortName || '').trim() || DEFAULT_COMPANY_PROFILE.shortName,
+                        mobile: (profileDraft.mobile || '').trim(),
+                        address: (profileDraft.address || '').trim(),
                         logoUrl: profileDraft.logoUrl || DEFAULT_COMPANY_PROFILE.logoUrl,
                       }
                       setCompanyProfile(cleaned)
@@ -5576,6 +5588,25 @@ function PassportDashboard({
                 {isSuperAdmin && (
                   <button
                     type="button"
+                    onClick={() => {
+                      setSettingsTab('users')
+                      setEditingUserEmail('')
+                      setEditUserDraft(null)
+                      setUserEditFeedback(null)
+                      loadTeamUsers()
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
+                      settingsTab === 'users'
+                        ? 'bg-[#2474E5] text-white shadow-2xs'
+                        : 'text-slate-700 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <span>User Details</span>
+                  </button>
+                )}
+                {isSuperAdmin && (
+                  <button
+                    type="button"
                     onClick={() => setSettingsTab('export')}
                     className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
                       settingsTab === 'export'
@@ -5871,6 +5902,242 @@ function PassportDashboard({
                 )}
               </div>
             </div>
+            )}
+
+            {settingsTab === 'users' && isSuperAdmin && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">User Accounts</h3>
+                    <p className="text-[11px] text-slate-500">
+                      View and edit staff and admin account details.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsModalOpen(false)
+                      setProfileModalTab('add_user')
+                      setNewUserFeedback(null)
+                      setIsProfileModalOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#2474E5] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add User</span>
+                  </button>
+                </div>
+
+                {userEditFeedback && (
+                  <p
+                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                      userEditFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {userEditFeedback.text}
+                  </p>
+                )}
+
+                {isLoadingUsers ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#2474E5]" />
+                    <span>Loading user accounts...</span>
+                  </div>
+                ) : teamUsers.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500">
+                    No user accounts found.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {teamUsers.map((u) => {
+                      const isEditing = editingUserEmail === u.email && editUserDraft
+                      const isRootAdmin = SUPER_ADMIN_EMAILS.includes(u.email)
+                      return (
+                        <div
+                          key={`settings-user-${u.email}`}
+                          className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-slate-900">
+                                  {u.full_name || u.email}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    u.role === 'super_admin'
+                                      ? 'bg-blue-100 text-[#1D63C8]'
+                                      : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  {u.role === 'super_admin' ? 'Super Admin' : 'Staff'}
+                                </span>
+                                {u.approved === false && (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                    Pending Approval
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] text-slate-600">
+                                {u.email}
+                                {u.contact_no ? ` • ${u.contact_no}` : ''}
+                              </p>
+                            </div>
+                            {!isEditing && (
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingUserEmail(u.email)
+                                    setEditUserDraft({
+                                      given_name: u.given_name || '',
+                                      surname: u.surname || '',
+                                      email: u.email,
+                                      contact_no: u.contact_no || '',
+                                      role: u.role || 'staff',
+                                      modules: Array.isArray(u.modules) ? u.modules : ALL_MODULE_IDS,
+                                      approved: u.approved !== false,
+                                    })
+                                    setUserEditFeedback(null)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>Edit</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {isEditing && (
+                            <div className="mt-3 space-y-2.5 border-t border-slate-200 pt-3">
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  First Name
+                                  <input
+                                    type="text"
+                                    value={editUserDraft.given_name}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        given_name: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Surname
+                                  <input
+                                    type="text"
+                                    value={editUserDraft.surname}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        surname: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Email ID
+                                  <input
+                                    type="email"
+                                    autoComplete="off"
+                                    value={editUserDraft.email}
+                                    disabled={isRootAdmin}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        email: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5] disabled:bg-slate-100 disabled:text-slate-500"
+                                  />
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Mobile Number
+                                  <input
+                                    type="tel"
+                                    value={editUserDraft.contact_no}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        contact_no: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                  />
+                                </label>
+                              </div>
+
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingUserEmail('')
+                                    setEditUserDraft(null)
+                                  }}
+                                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingUserEdit}
+                                  onClick={async () => {
+                                    setIsSavingUserEdit(true)
+                                    setUserEditFeedback(null)
+                                    try {
+                                      const prevEmail = editingUserEmail
+                                      const { user: saved, synced } = await updateTeamUserDetails(prevEmail, {
+                                        email: editUserDraft.email,
+                                        given_name: editUserDraft.given_name,
+                                        surname: editUserDraft.surname,
+                                        contact_no: editUserDraft.contact_no,
+                                        role: isRootAdmin ? 'super_admin' : editUserDraft.role,
+                                        modules: editUserDraft.modules,
+                                        approved: isRootAdmin ? true : editUserDraft.approved !== false,
+                                      })
+                                      setTeamUsersSynced(synced)
+                                      setTeamUsers((prev) =>
+                                        prev.map((row) =>
+                                          row.email === prevEmail || row.email === saved.email ? saved : row
+                                        )
+                                      )
+                                      setEditingUserEmail('')
+                                      setEditUserDraft(null)
+                                      setUserEditFeedback({
+                                        type: 'success',
+                                        text: `Updated ${saved.full_name || saved.email}.`,
+                                      })
+                                    } catch (err) {
+                                      setUserEditFeedback({
+                                        type: 'error',
+                                        text: err?.message || 'Failed to update user.',
+                                      })
+                                    } finally {
+                                      setIsSavingUserEdit(false)
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8] disabled:opacity-60"
+                                >
+                                  {isSavingUserEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                  <span>{isSavingUserEdit ? 'Saving...' : 'Save Changes'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
             {settingsTab === 'export' && isSuperAdmin && (() => {
