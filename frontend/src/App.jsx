@@ -263,7 +263,7 @@ const DEFAULT_COMPANY_PROFILE = {
   logoUrl: '/gowithus-logo.png',
 }
 
-const SUPER_ADMIN_EMAILS = ['info@gowithus.in']
+const SUPER_ADMIN_EMAILS = ['info@gowithus.in', 'kishorekumar.78@gmail.com']
 
 const SEARCH_SCOPES = [
   { id: 'customers', label: 'Customers', tab: 'customers' },

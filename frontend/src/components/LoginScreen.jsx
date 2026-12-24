@@ -426,8 +426,8 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                     })
                     setResetMessage(
                       res?.smtp_host
-                        ? `Account created & SMTP auto-configured (${res.smtp_host}:${res.smtp_port}). You can now sign in.`
-                        : 'Account created! You can now sign in.'
+                        ? `Account created (${res.smtp_host}:${res.smtp_port}) and sent for Admin approval. You can sign in once approved.`
+                        : 'Account created and sent for Admin approval. You can sign in once approved.'
                     )
                     setRegGivenName('')
                     setRegSurname('')

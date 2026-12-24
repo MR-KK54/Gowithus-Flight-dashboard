@@ -387,13 +387,16 @@ async def scan_passport(
     }
 
 
+SUPER_ADMIN_EMAILS = {"info@gowithus.in", "kishorekumar.78@gmail.com"}
+
+
 @app.get("/api/admin/list-users")
 async def admin_list_users(
     caller: Dict[str, Any] = Depends(require_authenticated_user),
 ) -> Dict[str, Any]:
     caller_email = str(caller.get("email") or "").strip().lower()
     caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
-    is_admin = caller_email in {"info@gowithus.in"} or caller_role == "super_admin"
+    is_admin = caller_email in SUPER_ADMIN_EMAILS or caller_role == "super_admin"
 
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not service_key:
@@ -422,7 +425,7 @@ async def admin_list_users(
         if not is_admin and em != caller_email:
             continue
         meta = u.get("user_metadata") or {}
-        role = "super_admin" if (em in {"info@gowithus.in"} or meta.get("role") == "super_admin") else "staff"
+        role = "super_admin" if (em in SUPER_ADMIN_EMAILS or meta.get("role") == "super_admin") else "staff"
         out.append({
             "email": em,
             "given_name": str(meta.get("given_name") or "").strip(),
@@ -444,7 +447,7 @@ async def admin_create_user(
 ) -> Dict[str, Any]:
     caller_email = str(caller.get("email") or "").strip().lower()
     caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
-    if caller_email not in {"info@gowithus.in"} and caller_role != "super_admin":
+    if caller_email not in SUPER_ADMIN_EMAILS and caller_role != "super_admin":
         raise HTTPException(status_code=403, detail="Only Super Admin can create confirmed team users.")
 
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
@@ -610,7 +613,7 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest) -> Dict[str, An
         "full_name": record["full_name"],
         "contact_no": record["contact_no"],
         "role": "staff",
-        "approved": True,
+        "approved": False,
         "smtp": {
             "host": auto_smtp["host"],
             "port": auto_smtp["port"],
@@ -710,11 +713,11 @@ async def admin_delete_user(
 ) -> Dict[str, Any]:
     caller_email = str(caller.get("email") or "").strip().lower()
     caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
-    if caller_email not in {"info@gowithus.in"} and caller_role != "super_admin":
+    if caller_email not in SUPER_ADMIN_EMAILS and caller_role != "super_admin":
         raise HTTPException(status_code=403, detail="Only Super Admin can delete team users.")
 
     target_email = payload.email.strip().lower()
-    if not target_email or target_email in {"info@gowithus.in"} or target_email == caller_email:
+    if not target_email or target_email in SUPER_ADMIN_EMAILS or target_email == caller_email:
         raise HTTPException(status_code=400, detail="Cannot delete root admin or active signed-in account.")
 
     service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
@@ -754,7 +757,7 @@ async def admin_update_user(
 ) -> Dict[str, Any]:
     caller_email = str(caller.get("email") or "").strip().lower()
     caller_role = str((caller.get("user_metadata") or {}).get("role") or "").strip()
-    is_admin = caller_email in {"info@gowithus.in"} or caller_role == "super_admin"
+    is_admin = caller_email in SUPER_ADMIN_EMAILS or caller_role == "super_admin"
     old_em = payload.old_email.strip().lower()
     new_em = payload.email.strip().lower()
     # Allow Super Admin to update any user, or a user to update their own Name/Mobile/Email
