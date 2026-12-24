@@ -240,7 +240,7 @@ export default function DashboardSection({
       const outTs = parseDepartureTimestamp(ev.travel_date, ev.departure_time)
       if (outTs !== null) {
         const hoursLeft = (outTs - nowMs) / (1000 * 60 * 60)
-        if (hoursLeft >= 0) {
+        if (hoursLeft >= 0 && hoursLeft <= 48) {
           boardingPassAlerts.push({
             key: `${ev.id}-outbound`,
             ev,
@@ -265,7 +265,7 @@ export default function DashboardSection({
         const retTs = parseDepartureTimestamp(ev.return_date, ev.return_departure_time)
         if (retTs !== null) {
           const hoursLeft = (retTs - nowMs) / (1000 * 60 * 60)
-          if (hoursLeft >= 0) {
+          if (hoursLeft >= 0 && hoursLeft <= 48) {
             boardingPassAlerts.push({
               key: `${ev.id}-return`,
               ev,
@@ -427,7 +427,7 @@ export default function DashboardSection({
 
             {analytics.boardingPassAlerts.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-400">
-                No upcoming departures found.
+                No departures within the next 48 hours.
               </p>
             ) : (
               <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
