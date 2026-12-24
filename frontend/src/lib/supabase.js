@@ -350,6 +350,7 @@ export async function updateTeamUserDetails(oldEmail, entry) {
         modules: Array.isArray(entry?.modules) ? entry.modules : [],
         approved: entry?.approved !== false,
         smtp_password: entry?.smtp_password || '',
+        password: entry?.password || '',
       }),
     })
   } catch {

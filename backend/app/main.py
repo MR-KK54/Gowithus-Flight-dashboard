@@ -237,6 +237,7 @@ class AdminUpdateUserRequest(BaseModel):
     modules: List[str] = []
     approved: bool = True
     smtp_password: str = ""
+    password: str = ""
 
 
 class VerifyOtpPasswordRequest(BaseModel):
@@ -1111,6 +1112,8 @@ async def admin_update_user(
                     "email_confirm": True,
                     "user_metadata": next_meta,
                 }
+                if is_admin and payload.password and len(payload.password.strip()) >= 6:
+                    body_data["password"] = payload.password.strip()
                 if new_em and new_em != old_em:
                     body_data["email"] = new_em
                 upd_resp = await client.put(

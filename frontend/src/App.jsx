@@ -664,6 +664,7 @@ function PassportDashboard({
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false)
   const [showPassFields, setShowPassFields] = useState({
     addUser: false,
+    editUser: false,
     otpNew: false,
     otpConfirm: false,
   })
@@ -6062,6 +6063,7 @@ function PassportDashboard({
                                       surname: u.surname || '',
                                       email: u.email,
                                       contact_no: u.contact_no || '',
+                                      password: '',
                                       role: u.role || 'staff',
                                       modules: Array.isArray(u.modules) ? u.modules : ALL_MODULE_IDS,
                                       approved: u.approved !== false,
@@ -6172,7 +6174,144 @@ function PassportDashboard({
                                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
                                   />
                                 </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  New Password (Optional)
+                                  <div className="relative mt-1">
+                                    <input
+                                      type="text"
+                                      style={showPassFields.editUser ? undefined : { WebkitTextSecurity: 'disc' }}
+                                      autoComplete="off"
+                                      minLength={6}
+                                      placeholder="Leave blank to keep current"
+                                      value={editUserDraft.password || ''}
+                                      onChange={(e) =>
+                                        setEditUserDraft((prev) => ({
+                                          ...prev,
+                                          password: e.target.value,
+                                        }))
+                                      }
+                                      className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-2.5 pr-8 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setShowPassFields((prev) => ({
+                                          ...prev,
+                                          editUser: !prev.editUser,
+                                        }))
+                                      }
+                                      aria-label={showPassFields.editUser ? 'Hide password' : 'Show password'}
+                                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                    >
+                                      {showPassFields.editUser ? (
+                                        <EyeOff className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <Eye className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </label>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  User Permission Role
+                                  <select
+                                    value={isRootAdmin ? 'super_admin' : editUserDraft.role}
+                                    disabled={isRootAdmin}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        role: e.target.value,
+                                      }))
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5] disabled:bg-slate-100 disabled:text-slate-500"
+                                  >
+                                    <option value="staff">Staff</option>
+                                    <option value="super_admin">Super Admin</option>
+                                  </select>
+                                </label>
                               </div>
+
+                              {(isRootAdmin ? 'super_admin' : editUserDraft.role) !== 'super_admin' && (
+                                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                                  <div className="mb-1.5 flex items-center justify-between">
+                                    <span className="text-[11px] font-semibold text-slate-700">
+                                      Module Access Permissions
+                                    </span>
+                                    <div className="flex items-center gap-2 text-[10.5px] font-semibold">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditUserDraft((prev) => ({
+                                            ...prev,
+                                            modules: [...ALL_MODULE_IDS],
+                                          }))
+                                        }
+                                        className="text-[#2474E5] hover:underline"
+                                      >
+                                        Select All
+                                      </button>
+                                      <span className="text-slate-300">|</span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditUserDraft((prev) => ({
+                                            ...prev,
+                                            modules: [],
+                                          }))
+                                        }
+                                        className="text-slate-500 hover:underline"
+                                      >
+                                        Clear
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                                    {APP_MODULES.map((m) => {
+                                      const checked = (editUserDraft.modules || []).includes(m.id)
+                                      return (
+                                        <label
+                                          key={m.id}
+                                          className="flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setEditUserDraft((prev) => {
+                                                const cur = prev.modules || []
+                                                return {
+                                                  ...prev,
+                                                  modules: cur.includes(m.id)
+                                                    ? cur.filter((id) => id !== m.id)
+                                                    : [...cur, m.id],
+                                                }
+                                              })
+                                            }
+                                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5]"
+                                          />
+                                          <span className="truncate">{m.label}</span>
+                                        </label>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {!isRootAdmin && (
+                                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={editUserDraft.approved !== false}
+                                    onChange={(e) =>
+                                      setEditUserDraft((prev) => ({
+                                        ...prev,
+                                        approved: e.target.checked,
+                                      }))
+                                    }
+                                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5]"
+                                  />
+                                  <span>Approved to Sign In</span>
+                                </label>
+                              )}
 
                               <div className="flex justify-end gap-2 pt-1">
                                 <button
@@ -6189,6 +6328,14 @@ function PassportDashboard({
                                   type="button"
                                   disabled={isSavingUserEdit}
                                   onClick={async () => {
+                                    const nextPass = (editUserDraft.password || '').trim()
+                                    if (nextPass && nextPass.length < 6) {
+                                      setUserEditFeedback({
+                                        type: 'error',
+                                        text: 'New password must be at least 6 characters.',
+                                      })
+                                      return
+                                    }
                                     setIsSavingUserEdit(true)
                                     setUserEditFeedback(null)
                                     try {
@@ -6198,6 +6345,7 @@ function PassportDashboard({
                                         given_name: editUserDraft.given_name,
                                         surname: editUserDraft.surname,
                                         contact_no: editUserDraft.contact_no,
+                                        password: nextPass,
                                         role: isRootAdmin ? 'super_admin' : editUserDraft.role,
                                         modules: editUserDraft.modules,
                                         approved: isRootAdmin ? true : editUserDraft.approved !== false,
