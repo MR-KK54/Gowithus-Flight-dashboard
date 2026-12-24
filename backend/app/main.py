@@ -463,7 +463,7 @@ async def scan_passport(
     }
 
 
-SUPER_ADMIN_EMAILS = {"info@gowithus.in", "kishorekumar.78@gmail.com"}
+SUPER_ADMIN_EMAILS = {"info@gowithus.in", "kishorekumar.78k@gmail.com"}
 
 
 @app.get("/api/admin/list-users")
