@@ -130,6 +130,13 @@ DEFAULT_SUPABASE_URL = "https://veyiistgxpjwbjgxgyzg.supabase.co"
 DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal"
 
 
+def _get_ssl_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
 async def require_authenticated_user(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
@@ -148,7 +155,7 @@ async def require_authenticated_user(
     response = None
     for _attempt in range(2):
         try:
-            async with httpx.AsyncClient(timeout=12.0, verify=True) as client:
+            async with httpx.AsyncClient(timeout=12.0, verify=_get_ssl_context()) as client:
                 response = await client.get(
                     f"{supabase_url}/auth/v1/user",
                     headers={
@@ -475,7 +482,7 @@ async def admin_list_users(
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -548,7 +555,7 @@ async def admin_create_user(
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.post(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -596,7 +603,7 @@ async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -786,7 +793,7 @@ async def handle_admin_approval_link(token: str = "") -> HTMLResponse:
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         user_resp = await client.get(f"{supabase_url}/auth/v1/admin/users/{user_id}", headers=headers)
         if user_resp.status_code != 200:
             return HTMLResponse(
@@ -874,7 +881,7 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
             "password": record["password"],
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.post(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -977,7 +984,7 @@ async def register_pending_user_endpoint(payload: RegisterPendingRequest) -> Dic
             "password": payload.password,
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.post(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -1020,7 +1027,7 @@ async def admin_delete_user(
         "apikey": service_key,
         "Authorization": f"Bearer {service_key}",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -1065,7 +1072,7 @@ async def admin_update_user(
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -1205,7 +1212,7 @@ async def forgot_password_otp(payload: ForgotPasswordOtpRequest) -> Dict[str, An
         "Authorization": f"Bearer {service_key}",
     }
     matched = None
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         list_resp = await client.get(
             f"{supabase_url}/auth/v1/admin/users",
             headers=headers,
@@ -1276,7 +1283,7 @@ async def reset_password_otp(payload: ResetPasswordOtpRequest) -> Dict[str, Any]
             "password": payload.new_password,
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.put(
             f"{supabase_url}/auth/v1/admin/users/{user_id}",
             headers=headers,
@@ -1327,7 +1334,7 @@ async def verify_password_otp(
             "password": payload.new_password,
         },
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.put(
             f"{supabase_url}/auth/v1/admin/users/{caller_id}",
             headers=headers,
@@ -1377,7 +1384,7 @@ async def sync_user_smtp(
         "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=15.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, verify=_get_ssl_context()) as client:
         resp = await client.put(
             f"{supabase_url}/auth/v1/admin/users/{caller_id}",
             headers=headers,
