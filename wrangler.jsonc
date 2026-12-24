@@ -12,6 +12,7 @@
   },
   "vars": {
     "SUPABASE_URL": "https://veyiistgxpjwbjgxgyzg.supabase.co",
-    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal"
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Brh4gAMMD6imhBYvG8YwXw_wZRWMPal",
+    "BACKEND_URL": "https://disks-debug-lexmark-about.trycloudflare.com"
   }
 }
