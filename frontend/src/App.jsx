@@ -413,8 +413,11 @@ function PassportDashboard({
   const canAccessModule = (moduleId) => isSuperAdmin || allowedModules.includes(moduleId)
   const canAccessTab = (tabId) => canAccessModule(TAB_TO_MODULE[tabId] || tabId)
 
-  const loadTeamUsers = useCallback(async () => {
-    setIsLoadingUsers(true)
+  const isLoadingUsersRef = useRef(false)
+  const loadTeamUsers = useCallback(async ({ silent = false } = {}) => {
+    if (isLoadingUsersRef.current) return
+    isLoadingUsersRef.current = true
+    if (!silent) setIsLoadingUsers(true)
     try {
       const { users, synced } = await fetchTeamUsers()
       setTeamUsersSynced(synced)
@@ -457,7 +460,8 @@ function PassportDashboard({
       }
       setTeamUsers(list)
     } finally {
-      setIsLoadingUsers(false)
+      isLoadingUsersRef.current = false
+      if (!silent) setIsLoadingUsers(false)
     }
   }, [normalizedUserEmail, userName, userRole, userModules])
 
@@ -468,7 +472,7 @@ function PassportDashboard({
   useEffect(() => {
     if (!isSuperAdmin) return undefined
     const intervalId = window.setInterval(() => {
-      loadTeamUsers()
+      loadTeamUsers({ silent: true })
     }, 20000)
     return () => window.clearInterval(intervalId)
   }, [isSuperAdmin, loadTeamUsers])
@@ -5002,7 +5006,7 @@ function PassportDashboard({
                   </p>
                 )}
 
-                {isLoadingUsers ? (
+                {isLoadingUsers && teamUsers.length === 0 ? (
                   <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
                     <Loader2 className="h-4 w-4 animate-spin text-[#2474E5]" />
                     <span>Loading team users...</span>
@@ -6015,7 +6019,7 @@ function PassportDashboard({
                   </p>
                 )}
 
-                {isLoadingUsers ? (
+                {isLoadingUsers && teamUsers.length === 0 ? (
                   <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
                     <Loader2 className="h-4 w-4 animate-spin text-[#2474E5]" />
                     <span>Loading user accounts...</span>
