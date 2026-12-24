@@ -5614,17 +5614,6 @@ function PassportDashboard({
                 >
                   <span>Account</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsTab('password')}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
-                    settingsTab === 'password'
-                      ? 'bg-[#2474E5] text-white shadow-2xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span>Change Password</span>
-                </button>
                 {isSuperAdmin && (
                   <button
                     type="button"
@@ -5679,6 +5668,14 @@ function PassportDashboard({
                 autoComplete="off"
                 onSubmit={async (e) => {
                   e.preventDefault()
+                  const trimmedNewPass = otpNewPassword.trim()
+                  if (trimmedNewPass && trimmedNewPass.length < 6) {
+                    setSelfEditFeedback({
+                      type: 'error',
+                      text: 'Password must be at least 6 characters.',
+                    })
+                    return
+                  }
                   setIsSavingSelfEdit(true)
                   setSelfEditFeedback(null)
                   try {
@@ -5695,6 +5692,10 @@ function PassportDashboard({
                       approved: true,
                       smtp_password: selfEditDraft.smtp_password || '',
                     })
+                    if (trimmedNewPass) {
+                      await changePasswordDirect(trimmedNewPass)
+                      setOtpNewPassword('')
+                    }
                     setTeamUsersSynced(synced)
                     setTeamUsers((prev) =>
                       prev.map((row) =>
@@ -5708,8 +5709,12 @@ function PassportDashboard({
                       type: 'success',
                       text:
                         saved.email !== prevEmail
-                          ? 'Profile & email updated. Use your new email next time you sign in.'
-                          : 'Your details have been updated.',
+                          ? trimmedNewPass
+                            ? 'Profile, email & password updated. Use your new credentials next time you sign in.'
+                            : 'Profile & email updated. Use your new email next time you sign in.'
+                          : trimmedNewPass
+                            ? 'Your details and password have been updated.'
+                            : 'Your details have been updated.',
                     })
                   } catch (err) {
                     setSelfEditFeedback({
@@ -5774,6 +5779,34 @@ function PassportDashboard({
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
                     />
                   </label>
+                  <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">
+                    Password
+                    <div className="relative mt-1">
+                      <input
+                        type="text"
+                        style={showPassFields.otpNew ? undefined : { WebkitTextSecurity: 'disc' }}
+                        autoComplete="new-password"
+                        value={otpNewPassword}
+                        onChange={(e) => setOtpNewPassword(e.target.value)}
+                        placeholder="Enter new password to change (min 6 chars, optional)"
+                        className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowPassFields((prev) => ({ ...prev, otpNew: !prev.otpNew }))
+                        }
+                        aria-label={showPassFields.otpNew ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        {showPassFields.otpNew ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </label>
                 </div>
 
                 {selfEditFeedback && (
@@ -5799,144 +5832,6 @@ function PassportDashboard({
                   </button>
                 </div>
               </form>
-            </div>
-            )}
-
-            {settingsTab === 'password' && (
-              <div className="space-y-4">
-              {/* Direct Change Password */}
-              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                    Change Password
-                  </h3>
-                  <p className="mt-0.5 text-[11px] text-slate-500">
-                    Update the login password for{' '}
-                    <span className="font-semibold text-slate-700">
-                      {currentDirectoryUser?.email || userEmail}
-                    </span>
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault()
-                    if (otpNewPassword !== otpConfirmPassword) {
-                      setOtpFeedback({ type: 'error', text: 'Passwords do not match.' })
-                      return
-                    }
-                    setIsVerifyingOtp(true)
-                    setOtpFeedback(null)
-                    try {
-                      await changePasswordDirect(otpNewPassword)
-                      setOtpFeedback({
-                        type: 'success',
-                        text: 'Password updated successfully!',
-                      })
-                      setOtpNewPassword('')
-                      setOtpConfirmPassword('')
-                    } catch (err) {
-                      setOtpFeedback({
-                        type: 'error',
-                        text: err?.message || 'Failed to update password.',
-                      })
-                    } finally {
-                      setIsVerifyingOtp(false)
-                    }
-                  }}
-                  className="space-y-2.5 pt-1"
-                >
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      New Password
-                      <div className="relative mt-1">
-                        <input
-                          type="text"
-                          style={showPassFields.otpNew ? undefined : { WebkitTextSecurity: 'disc' }}
-                          required
-                          minLength={6}
-                          autoComplete="off"
-                          value={otpNewPassword}
-                          onChange={(e) => setOtpNewPassword(e.target.value)}
-                          placeholder="Min 6 characters"
-                          className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setShowPassFields((prev) => ({ ...prev, otpNew: !prev.otpNew }))
-                          }
-                          aria-label={showPassFields.otpNew ? 'Hide password' : 'Show password'}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                        >
-                          {showPassFields.otpNew ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
-                    </label>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Confirm Password
-                      <div className="relative mt-1">
-                        <input
-                          type="text"
-                          style={showPassFields.otpConfirm ? undefined : { WebkitTextSecurity: 'disc' }}
-                          required
-                          minLength={6}
-                          autoComplete="off"
-                          value={otpConfirmPassword}
-                          onChange={(e) => setOtpConfirmPassword(e.target.value)}
-                          placeholder="Re-enter password"
-                          className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setShowPassFields((prev) => ({
-                              ...prev,
-                              otpConfirm: !prev.otpConfirm,
-                            }))
-                          }
-                          aria-label={
-                            showPassFields.otpConfirm ? 'Hide password' : 'Show password'
-                          }
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                        >
-                          {showPassFields.otpConfirm ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
-                    </label>
-                  </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={isVerifyingOtp}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-                    >
-                      {isVerifyingOtp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      <span>{isVerifyingOtp ? 'Updating...' : 'Change Password'}</span>
-                    </button>
-                  </div>
-                </form>
-
-                {otpFeedback && (
-                  <p
-                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
-                      otpFeedback.type === 'success'
-                        ? 'bg-emerald-50 text-emerald-800'
-                        : 'bg-red-50 text-red-700'
-                    }`}
-                  >
-                    {otpFeedback.text}
-                  </p>
-                )}
-              </div>
             </div>
             )}
 
