@@ -417,7 +417,13 @@ export default {
     if (url.pathname === '/api/flights/check-live' && request.method === 'POST') {
       const authError = await requireAuthenticatedUser(request, env)
       if (authError) return withSecurityHeaders(authError)
-      return withSecurityHeaders(await handleCheckLiveFlights(request, env))
+      const hasWorkerFlightKey = Boolean(
+        (env.SERPAPI_API_KEY || '').trim() || (env.AVIATIONSTACK_API_KEY || '').trim(),
+      )
+      const hasBackendUrl = Boolean((env.BACKEND_URL || '').trim())
+      if (hasWorkerFlightKey || !hasBackendUrl) {
+        return withSecurityHeaders(await handleCheckLiveFlights(request, env))
+      }
     }
 
     if (url.pathname.startsWith('/api/')) {
