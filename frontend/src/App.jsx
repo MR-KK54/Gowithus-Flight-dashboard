@@ -463,6 +463,30 @@ function PassportDashboard({
   useEffect(() => {
     loadTeamUsers()
   }, [loadTeamUsers])
+
+  useEffect(() => {
+    if (!isSuperAdmin) return undefined
+    const intervalId = window.setInterval(() => {
+      loadTeamUsers()
+    }, 20000)
+    return () => window.clearInterval(intervalId)
+  }, [isSuperAdmin, loadTeamUsers])
+
+  const alertedPendingEmailsRef = useRef(new Set())
+  useEffect(() => {
+    if (!isSuperAdmin) return
+    const pending = teamUsers.filter((u) => u.approved === false && u.email)
+    const unseen = pending.filter((u) => !alertedPendingEmailsRef.current.has(u.email))
+    if (unseen.length > 0) {
+      unseen.forEach((u) => alertedPendingEmailsRef.current.add(u.email))
+      const names = unseen.map((u) => u.full_name || u.email).join(', ')
+      showToast(`Pending Admin approval: ${names}. Open the notification bell to Approve or Reject.`)
+    }
+    const pendingSet = new Set(pending.map((u) => u.email))
+    for (const em of Array.from(alertedPendingEmailsRef.current)) {
+      if (!pendingSet.has(em)) alertedPendingEmailsRef.current.delete(em)
+    }
+  }, [isSuperAdmin, teamUsers])
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const hashTab = window.location.hash.replace(/^#\/?/, '').trim()
@@ -2471,7 +2495,11 @@ function PassportDashboard({
                 type="button"
                 onClick={() => {
                   setIsAccountMenuOpen(false)
-                  setIsNotificationOpen((v) => !v)
+                  setIsNotificationOpen((v) => {
+                    const next = !v
+                    if (next && isSuperAdmin) loadTeamUsers()
+                    return next
+                  })
                 }}
                 title="Alerts & Notifications"
                 aria-label="Alerts and Notifications"
