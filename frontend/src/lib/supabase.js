@@ -615,6 +615,12 @@ export async function deleteTeamUser(email) {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
 
+export function getApiUrl(path) {
+  return typeof path === 'string' && path.startsWith('/api') && API_BASE
+    ? `${API_BASE}${path}`
+    : path
+}
+
 export async function apiFetch(input, init = {}) {
   const { skipAuth = false, ...fetchInit } = init
   const url =

@@ -1,5 +1,6 @@
 """FastAPI backend for Gowithus Passport Data Retrieving Tool."""
 
+import asyncio
 import base64
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -21,7 +22,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 from pydantic import BaseModel
@@ -577,6 +578,49 @@ async def admin_create_user(
 
 
 _PENDING_REG_OTPS: Dict[str, Dict[str, Any]] = {}
+_NOTIFICATION_SUBSCRIBERS: List[asyncio.Queue] = []
+
+
+async def _broadcast_notification_event(event: Dict[str, Any]) -> None:
+    if not _NOTIFICATION_SUBSCRIBERS:
+        return
+    data = json.dumps(event)
+    for q in list(_NOTIFICATION_SUBSCRIBERS):
+        try:
+            q.put_nowait(data)
+        except Exception:
+            pass
+
+
+@app.get("/api/notifications/stream")
+async def notifications_stream(request: Request):
+    q: asyncio.Queue = asyncio.Queue(maxsize=50)
+    _NOTIFICATION_SUBSCRIBERS.append(q)
+
+    async def event_generator():
+        try:
+            yield "event: connected\ndata: {}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    payload = await asyncio.wait_for(q.get(), timeout=25.0)
+                    yield f"data: {payload}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            if q in _NOTIFICATION_SUBSCRIBERS:
+                _NOTIFICATION_SUBSCRIBERS.remove(q)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/auth/approval-status")
@@ -983,6 +1027,11 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
         if resp.status_code in (200, 201):
             smtp_verified = bool(record.get("smtp_verified"))
             _PENDING_REG_OTPS.pop(clean_email, None)
+            await _broadcast_notification_event({
+                "type": "pending_user",
+                "email": clean_email,
+                "full_name": record["full_name"],
+            })
 
             return {
                 "created": True,

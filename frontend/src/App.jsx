@@ -74,6 +74,7 @@ import {
   fetchTourEvents,
   fetchTravelEvents,
   fetchVisaRecords,
+  getApiUrl,
   isSupabaseConfigured,
   scheduleDailyFlightSlotChecks,
   changePasswordDirect,
@@ -471,10 +472,36 @@ function PassportDashboard({
 
   useEffect(() => {
     if (!isSuperAdmin) return undefined
-    const intervalId = window.setInterval(() => {
-      loadTeamUsers({ silent: true })
-    }, 5000)
-    return () => window.clearInterval(intervalId)
+    let es = null
+    try {
+      es = new EventSource(getApiUrl('/api/notifications/stream'))
+      es.onmessage = () => {
+        loadTeamUsers({ silent: true })
+      }
+    } catch {
+      // Ignore SSE unsupported environment
+    }
+
+    let bc = null
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('gowithus_notifications_v1')
+        bc.onmessage = () => {
+          loadTeamUsers({ silent: true })
+        }
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+
+    const onFocus = () => loadTeamUsers({ silent: true })
+    window.addEventListener('focus', onFocus)
+
+    return () => {
+      if (es) es.close()
+      if (bc) bc.close()
+      window.removeEventListener('focus', onFocus)
+    }
   }, [isSuperAdmin, loadTeamUsers])
 
   const slideNotifSeenKey = `gowithus_slide_seen_${userId}`
