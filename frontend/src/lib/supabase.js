@@ -29,12 +29,10 @@ const authStorage =
     ? undefined
     : {
         getItem: (key) =>
-          (getRememberMePreference() ? window.localStorage : window.sessionStorage).getItem(key),
+          window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key),
         setItem: (key, value) => {
-          const target = getRememberMePreference() ? window.localStorage : window.sessionStorage
-          const other = getRememberMePreference() ? window.sessionStorage : window.localStorage
-          other.removeItem(key)
-          target.setItem(key, value)
+          window.sessionStorage.removeItem(key)
+          window.localStorage.setItem(key, value)
         },
         removeItem: (key) => {
           window.localStorage.removeItem(key)
