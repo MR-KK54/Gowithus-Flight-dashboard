@@ -1003,17 +1003,20 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Reques
                     approve_url,
                     deny_url,
                 )
-                try:
-                    _send_smtp_email(
-                        f"New Staff Registration Approval: {record['full_name']}",
-                        plain_body,
-                        sorted(SUPER_ADMIN_EMAILS),
-                        cc=[],
-                        html_body=html_body,
-                        include_default_cc=False,
-                    )
-                except Exception as mail_err:
-                    logger.warning("Failed to send admin approval email: %s", mail_err)
+                def _dispatch_admin_approval_mail() -> None:
+                    try:
+                        _send_smtp_email(
+                            f"New Staff Registration Approval: {record['full_name']}",
+                            plain_body,
+                            sorted(SUPER_ADMIN_EMAILS),
+                            cc=[],
+                            html_body=html_body,
+                            include_default_cc=False,
+                        )
+                    except Exception as mail_err:
+                        logger.warning("Failed to send admin approval email: %s", mail_err)
+
+                asyncio.create_task(asyncio.to_thread(_dispatch_admin_approval_mail))
 
             return {
                 "created": True,

@@ -473,7 +473,7 @@ function PassportDashboard({
     if (!isSuperAdmin) return undefined
     const intervalId = window.setInterval(() => {
       loadTeamUsers({ silent: true })
-    }, 20000)
+    }, 10000)
     return () => window.clearInterval(intervalId)
   }, [isSuperAdmin, loadTeamUsers])
 
