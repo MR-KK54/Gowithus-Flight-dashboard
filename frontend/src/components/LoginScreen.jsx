@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import {
+  checkRegistrationApprovalStatus,
   getRememberMePreference,
   resetPasswordWithOtp,
   sendForgotPasswordOtp,
@@ -55,6 +56,35 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
   const [showPassword, setShowPassword] = useState(false)
   const [authMode, setAuthMode] = useState('signin') // 'signin' | 'register' | 'forgot' | 'pending_approval'
   const [pendingApprovalInfo, setPendingApprovalInfo] = useState(null)
+
+  useEffect(() => {
+    if (authMode !== 'pending_approval' || !pendingApprovalInfo?.email || pendingApprovalInfo?.rejected) {
+      return undefined
+    }
+    let cancelled = false
+    const checkStatus = async () => {
+      try {
+        const res = await checkRegistrationApprovalStatus(pendingApprovalInfo.email)
+        if (cancelled) return
+        if (res?.status === 'approved') {
+          if (pendingApprovalInfo.password && onSignIn) {
+            await onSignIn(pendingApprovalInfo.email, pendingApprovalInfo.password)
+          } else {
+            setAuthMode('signin')
+          }
+        } else if (res?.status === 'rejected') {
+          setPendingApprovalInfo((prev) => (prev ? { ...prev, rejected: true } : prev))
+        }
+      } catch {
+        // Ignore transient polling error
+      }
+    }
+    const intervalId = window.setInterval(checkStatus, 4000)
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+    }
+  }, [authMode, pendingApprovalInfo, onSignIn])
   const [regGivenName, setRegGivenName] = useState('')
   const [regSurname, setRegSurname] = useState('')
   const [regEmail, setRegEmail] = useState('')
@@ -432,17 +462,33 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
             )
           ) : authMode === 'pending_approval' ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+              <div
+                className={`rounded-xl border p-4 ${
+                  pendingApprovalInfo?.rejected
+                    ? 'border-red-200 bg-red-50/70'
+                    : 'border-amber-200 bg-amber-50/70'
+                }`}
+              >
                 <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                      pendingApprovalInfo?.rejected
+                        ? 'bg-red-100 text-red-700'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}
+                  >
                     <ShieldCheck className="h-5 w-5" />
                   </div>
                   <div className="space-y-1 text-xs text-slate-700">
                     <p className="font-bold text-slate-900">
-                      Waiting for Super Admin Approval
+                      {pendingApprovalInfo?.rejected
+                        ? 'Registration Declined'
+                        : 'Waiting for Super Admin Approval'}
                     </p>
                     <p className="leading-relaxed text-slate-600">
-                      Your email has been verified and an approval request has been sent to the Admin. You can sign in once the Admin approves your account.
+                      {pendingApprovalInfo?.rejected
+                        ? 'Your registration request was declined by the Admin. Please contact the Admin if you need access.'
+                        : 'Your email has been verified and an approval request has been sent to the Admin. Once approved, you will be automatically redirected to your dashboard.'}
                     </p>
                   </div>
                 </div>
@@ -513,6 +559,8 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                       fullName: submittedFullName || submittedEmail,
                       email: submittedEmail,
                       contactNo: submittedContactNo,
+                      password: regPassword,
+                      rejected: false,
                     })
                     setRegGivenName('')
                     setRegSurname('')

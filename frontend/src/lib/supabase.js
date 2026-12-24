@@ -418,6 +418,18 @@ export async function sendRegistrationOtp({ givenName, surname, email, contactNo
   return data
 }
 
+export async function checkRegistrationApprovalStatus(email) {
+  const cleanEmail = (email || '').trim().toLowerCase()
+  if (!cleanEmail) return { status: 'unknown' }
+  const resp = await apiFetch(
+    `/api/auth/approval-status?email=${encodeURIComponent(cleanEmail)}`,
+    { skipAuth: true }
+  )
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok) return { status: 'pending' }
+  return data
+}
+
 export async function verifyRegistrationOtp({ givenName, surname, email, contactNo, otp }) {
   const cleanEmail = (email || '').trim().toLowerCase()
   const cleanGiven = (givenName || '').trim()

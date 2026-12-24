@@ -579,6 +579,35 @@ async def admin_create_user(
 _PENDING_REG_OTPS: Dict[str, Dict[str, Any]] = {}
 
 
+@app.get("/api/auth/approval-status")
+async def check_approval_status(email: str = "") -> Dict[str, Any]:
+    clean_email = str(email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return {"status": "unknown"}
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key:
+        return {"status": "unknown"}
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    async with httpx.AsyncClient(timeout=10.0, verify=_get_ssl_context()) as client:
+        resp = await client.get(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers=headers,
+            params={"per_page": 1000},
+        )
+        if resp.status_code != 200:
+            return {"status": "pending"}
+        users_list = (resp.json() or {}).get("users") or []
+    for u in users_list:
+        if str(u.get("email") or "").strip().lower() == clean_email:
+            meta = u.get("user_metadata") or {}
+            return {"status": "pending" if meta.get("approved") is False else "approved"}
+    return {"status": "rejected"}
+
+
 @app.post("/api/auth/register-send-otp")
 async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
     import secrets
