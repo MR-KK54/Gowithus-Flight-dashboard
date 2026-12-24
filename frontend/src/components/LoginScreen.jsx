@@ -321,28 +321,48 @@ export default function LoginScreen({ onSignIn, error, configurationError = fals
                   className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3.5 py-2.5 text-sm tracking-widest text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
                 />
                 <div className="grid grid-cols-2 gap-2.5">
-                  <input
-                    type="text"
-                    style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
-                    required
-                    minLength={6}
-                    autoComplete="off"
-                    placeholder="New password"
-                    value={forgotNewPassword}
-                    onChange={(e) => setForgotNewPassword(e.target.value)}
-                    className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
-                  />
-                  <input
-                    type="text"
-                    style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
-                    required
-                    minLength={6}
-                    autoComplete="off"
-                    placeholder="Confirm password"
-                    value={forgotConfirmPassword}
-                    onChange={(e) => setForgotConfirmPassword(e.target.value)}
-                    className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
+                      required
+                      minLength={6}
+                      autoComplete="off"
+                      placeholder="New password"
+                      value={forgotNewPassword}
+                      onChange={(e) => setForgotNewPassword(e.target.value)}
+                      className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] py-2 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      style={showPassword ? undefined : { WebkitTextSecurity: 'disc' }}
+                      required
+                      minLength={6}
+                      autoComplete="off"
+                      placeholder="Confirm password"
+                      value={forgotConfirmPassword}
+                      onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                      className="w-full rounded-md border border-slate-200 bg-[#F4F5F7] py-2 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#159AFF] focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
                 {resetMessage && (
                   <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">

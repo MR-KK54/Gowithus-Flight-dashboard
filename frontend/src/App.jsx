@@ -10,6 +10,8 @@ import {
   ChevronUp,
   Database,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileBadge2,
   FileCheck2,
   FileText,
@@ -660,6 +662,11 @@ function PassportDashboard({
   }, [])
   const [profileModalTab, setProfileModalTab] = useState('company')
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false)
+  const [showPassFields, setShowPassFields] = useState({
+    addUser: false,
+    otpNew: false,
+    otpConfirm: false,
+  })
   const [profileDraft, setProfileDraft] = useState(DEFAULT_COMPANY_PROFILE)
   const [newUserForm, setNewUserForm] = useState({
     userName: '',
@@ -5431,20 +5438,36 @@ function PassportDashboard({
 
                 <label className="block text-xs font-semibold text-slate-700">
                   Password
-                  <input
-                    type="text"
-                    style={{ WebkitTextSecurity: 'disc' }}
-                    required
-                    minLength={6}
-                    autoComplete="off"
-                    name="add_user_pass_field"
-                    value={newUserForm.password}
-                    onChange={(e) =>
-                      setNewUserForm((prev) => ({ ...prev, password: e.target.value }))
-                    }
-                    placeholder="Minimum 6 characters"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                  />
+                  <div className="relative mt-1">
+                    <input
+                      type="text"
+                      style={showPassFields.addUser ? undefined : { WebkitTextSecurity: 'disc' }}
+                      required
+                      minLength={6}
+                      autoComplete="off"
+                      name="add_user_pass_field"
+                      value={newUserForm.password}
+                      onChange={(e) =>
+                        setNewUserForm((prev) => ({ ...prev, password: e.target.value }))
+                      }
+                      placeholder="Minimum 6 characters"
+                      className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShowPassFields((prev) => ({ ...prev, addUser: !prev.addUser }))
+                      }
+                      aria-label={showPassFields.addUser ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      {showPassFields.addUser ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
                 </label>
 
                 <label className="block text-xs font-semibold text-slate-700">
@@ -5855,31 +5878,68 @@ function PassportDashboard({
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <label className="block text-xs font-semibold text-slate-700">
                         New Password
-                        <input
-                          type="text"
-                          style={{ WebkitTextSecurity: 'disc' }}
-                          required
-                          minLength={6}
-                          autoComplete="off"
-                          value={otpNewPassword}
-                          onChange={(e) => setOtpNewPassword(e.target.value)}
-                          placeholder="Min 6 characters"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                        />
+                        <div className="relative mt-1">
+                          <input
+                            type="text"
+                            style={showPassFields.otpNew ? undefined : { WebkitTextSecurity: 'disc' }}
+                            required
+                            minLength={6}
+                            autoComplete="off"
+                            value={otpNewPassword}
+                            onChange={(e) => setOtpNewPassword(e.target.value)}
+                            placeholder="Min 6 characters"
+                            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowPassFields((prev) => ({ ...prev, otpNew: !prev.otpNew }))
+                            }
+                            aria-label={showPassFields.otpNew ? 'Hide password' : 'Show password'}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          >
+                            {showPassFields.otpNew ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
                       </label>
                       <label className="block text-xs font-semibold text-slate-700">
                         Confirm Password
-                        <input
-                          type="text"
-                          style={{ WebkitTextSecurity: 'disc' }}
-                          required
-                          minLength={6}
-                          autoComplete="off"
-                          value={otpConfirmPassword}
-                          onChange={(e) => setOtpConfirmPassword(e.target.value)}
-                          placeholder="Re-enter password"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
-                        />
+                        <div className="relative mt-1">
+                          <input
+                            type="text"
+                            style={showPassFields.otpConfirm ? undefined : { WebkitTextSecurity: 'disc' }}
+                            required
+                            minLength={6}
+                            autoComplete="off"
+                            value={otpConfirmPassword}
+                            onChange={(e) => setOtpConfirmPassword(e.target.value)}
+                            placeholder="Re-enter password"
+                            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowPassFields((prev) => ({
+                                ...prev,
+                                otpConfirm: !prev.otpConfirm,
+                              }))
+                            }
+                            aria-label={
+                              showPassFields.otpConfirm ? 'Hide password' : 'Show password'
+                            }
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          >
+                            {showPassFields.otpConfirm ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
                       </label>
                     </div>
                     <div className="flex justify-end">
