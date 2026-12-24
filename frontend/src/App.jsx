@@ -4101,6 +4101,49 @@ function PassportDashboard({
               openAddInitially={hotelOpenAdd}
               onBack={() => setActiveTab('dashboard')}
               onAddHotel={(h) => {
+                const guestName = String(h?.passenger_name || '').trim()
+                if (guestName) {
+                  const cleanGuest = guestName.toLowerCase()
+                  const exists = confirmedRecords.some((r) => {
+                    const withTitle = [r.title, r.first_name, r.last_name]
+                      .filter(Boolean)
+                      .join(' ')
+                      .trim()
+                      .toLowerCase()
+                    const withoutTitle = [r.first_name, r.last_name]
+                      .filter(Boolean)
+                      .join(' ')
+                      .trim()
+                      .toLowerCase()
+                    return (
+                      (withTitle && withTitle === cleanGuest) ||
+                      (withoutTitle && withoutTitle === cleanGuest)
+                    )
+                  })
+                  if (!exists) {
+                    const parts = guestName.split(/\s+/).filter(Boolean)
+                    const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
+                      (t) =>
+                        parts[0] &&
+                        t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
+                    )
+                    const rest = titleMatch ? parts.slice(1) : parts
+                    const newCust = {
+                      id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                      title: titleMatch || 'Mr',
+                      first_name: rest[0] || guestName,
+                      last_name: rest.slice(1).join(' '),
+                      passport_number: '',
+                      is_domestic: true,
+                      remarks: 'Added from Hotel Booking',
+                      created_at: new Date().toISOString(),
+                    }
+                    setConfirmedRecords((prev) => [newCust, ...prev])
+                    if (isSupabaseConfigured) {
+                      upsertPassportRecord(newCust).catch(() => {})
+                    }
+                  }
+                }
                 setHotelEvents((prev) => [...prev, h])
                 upsertHotelEvent(h).catch(() => {})
                 showToast('Hotel booking added.')

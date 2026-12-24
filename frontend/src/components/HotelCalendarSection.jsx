@@ -323,12 +323,12 @@ export default function HotelCalendarSection({
 
   return (
     <div className="space-y-5">
-      {/* Add / Edit Hotel Booking & Voucher Form */}
+      {/* Add / Edit Hotel Booking Form */}
       {showAddForm && (
-        <section className="rounded-2xl border border-blue-200 bg-white p-6 shadow-sm">
-          <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+        <section className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
             <h3 className="text-sm font-bold text-slate-900">
-              {editingHotelId ? 'Edit Hotel Booking & Voucher' : 'Add Hotel Booking & Voucher'}
+              {editingHotelId ? 'Edit Hotel Booking' : 'Add Hotel Booking'}
             </h3>
             <button
               type="button"
@@ -343,15 +343,15 @@ export default function HotelCalendarSection({
           </div>
           <form
             onSubmit={(e) => handleCreateHotel(e, false)}
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
           >
             {/* Searchable Customer / Guest Name */}
             <div className="relative" ref={customerBoxRef}>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Customer / Guest Name *
               </label>
               <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   required
@@ -367,7 +367,7 @@ export default function HotelCalendarSection({
                     if (records.length > 0) setCustomerDropdownOpen(true)
                   }}
                   placeholder="Search customer or type guest name..."
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-7 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
                 />
                 {passengerName && (
                   <button
@@ -385,7 +385,7 @@ export default function HotelCalendarSection({
               </div>
 
               {customerDropdownOpen && matchingCustomers.length > 0 && (
-                <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                <ul className="absolute z-20 mt-1 max-h-44 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
                   {matchingCustomers.map((c) => (
                     <li key={c.id}>
                       <button
@@ -395,7 +395,7 @@ export default function HotelCalendarSection({
                           setPassengerName(c.fullName)
                           setCustomerDropdownOpen(false)
                         }}
-                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-blue-50"
+                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-blue-50"
                       >
                         <span className="truncate font-semibold text-slate-800">
                           {c.fullName}
@@ -413,7 +413,7 @@ export default function HotelCalendarSection({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Hotel Name *
               </label>
               <input
@@ -421,13 +421,13 @@ export default function HotelCalendarSection({
                 required
                 value={hotelName}
                 onChange={(e) => setHotelName(e.target.value)}
-                placeholder="e.g. BEST WESTERN PREMIER PARKHOTEL KRONSBERG"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                placeholder="e.g. BEST WESTERN PREMIER"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Voucher Date
               </label>
               <DateField
@@ -438,20 +438,20 @@ export default function HotelCalendarSection({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Hotel Address
               </label>
-              <textarea
-                rows={2}
+              <input
+                type="text"
                 value={hotelAddress}
                 onChange={(e) => setHotelAddress(e.target.value)}
-                placeholder="e.g. Gut Kronsberg 1, Hannover, 30539, Lower-Saxony."
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                placeholder="e.g. Gut Kronsberg 1, Hannover, 30539"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Hotel Contact
               </label>
               <input
@@ -459,12 +459,12 @@ export default function HotelCalendarSection({
                 value={hotelContact}
                 onChange={(e) => setHotelContact(e.target.value)}
                 placeholder="e.g. +49 511 8740"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Check-in Date *
               </label>
               <DateField
@@ -476,7 +476,7 @@ export default function HotelCalendarSection({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Check-out Date
               </label>
               <DateField
@@ -487,7 +487,7 @@ export default function HotelCalendarSection({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Confirmation No
               </label>
               <input
@@ -495,64 +495,66 @@ export default function HotelCalendarSection({
                 value={confirmationNo}
                 onChange={(e) => setConfirmationNo(e.target.value)}
                 placeholder="e.g. BK051579/1"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                No of Adults
-              </label>
-              <input
-                type="text"
-                value={noOfAdults}
-                onChange={(e) => setNoOfAdults(e.target.value)}
-                placeholder="e.g. 02"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
-              />
+            <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:grid-cols-4 lg:col-span-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  No of Adults
+                </label>
+                <input
+                  type="text"
+                  value={noOfAdults}
+                  onChange={(e) => setNoOfAdults(e.target.value)}
+                  placeholder="e.g. 02"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  No of CNB
+                </label>
+                <input
+                  type="text"
+                  value={noOfCnb}
+                  onChange={(e) => setNoOfCnb(e.target.value)}
+                  placeholder="e.g. 0"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  No of CWB
+                </label>
+                <input
+                  type="text"
+                  value={noOfCwb}
+                  onChange={(e) => setNoOfCwb(e.target.value)}
+                  placeholder="e.g. 0"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  No of Rooms
+                </label>
+                <input
+                  type="text"
+                  value={noOfRooms}
+                  onChange={(e) => setNoOfRooms(e.target.value)}
+                  placeholder="e.g. 01 Room"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                />
+              </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                No of CNB
-              </label>
-              <input
-                type="text"
-                value={noOfCnb}
-                onChange={(e) => setNoOfCnb(e.target.value)}
-                placeholder="e.g. 0"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                No of CWB
-              </label>
-              <input
-                type="text"
-                value={noOfCwb}
-                onChange={(e) => setNoOfCwb(e.target.value)}
-                placeholder="e.g. 0"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                No of Rooms
-              </label>
-              <input
-                type="text"
-                value={noOfRooms}
-                onChange={(e) => setNoOfRooms(e.target.value)}
-                placeholder="e.g. 01 Room"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Room Type
               </label>
               <input
@@ -560,12 +562,12 @@ export default function HotelCalendarSection({
                 value={roomType}
                 onChange={(e) => setRoomType(e.target.value)}
                 placeholder="e.g. Deluxe Double Room"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Meal Plan
               </label>
               <input
@@ -573,30 +575,21 @@ export default function HotelCalendarSection({
                 value={mealPlan}
                 onChange={(e) => setMealPlan(e.target.value)}
                 placeholder="e.g. Breakfast"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
-            <div className="flex flex-wrap justify-end gap-2 sm:col-span-2 lg:col-span-3">
+            <div className="flex items-end justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
-                type="button"
-                onClick={(e) => handleCreateHotel(e, true)}
-                disabled={!passengerName.trim() || !hotelName.trim() || !checkInDate.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1d6ce0] bg-blue-50 px-4 py-2 text-xs font-semibold text-[#1d6ce0] hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>Save &amp; Create Voucher</span>
-              </button>
-              <button
                 type="submit"
-                className="rounded-lg bg-[#2474E5] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                className="rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 {editingHotelId ? 'Update Hotel' : 'Save Hotel'}
               </button>
