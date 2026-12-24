@@ -550,7 +550,7 @@ export default function VisaSection({
     const effectiveName = (customerName || groupName).trim()
     const pendingMissingRemarks =
       normalizeVisaStage(status) === 'Pending' && !remarks.trim()
-    if (!isVerified || !effectiveName || !country.trim() || pendingMissingRemarks) return
+    if (!effectiveName || !country.trim() || pendingMissingRemarks) return
     const existing = editingVisaId
       ? (visas || []).find((item) => item.id === editingVisaId)
       : null
@@ -1532,16 +1532,10 @@ export default function VisaSection({
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
-              {normalizeVisaStage(status) === 'Pending' && !remarks.trim() ? (
+              {normalizeVisaStage(status) === 'Pending' && !remarks.trim() && (
                 <span className="mr-auto text-xs font-semibold text-red-600">
                   Remarks is mandatory when status is Pending.
                 </span>
-              ) : (
-                !isVerified && (
-                  <span className="mr-auto text-xs font-medium text-amber-700">
-                    Ensure the details for verify to save visa record.
-                  </span>
-                )
               )}
               <button
                 type="button"
@@ -1562,88 +1556,18 @@ export default function VisaSection({
                 <span>Reset</span>
               </button>
               <button
-                type="button"
-                disabled={normalizeVisaStage(status) === 'Pending' && !remarks.trim()}
-                onClick={() => setIsVerified((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                  isVerified
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                    : 'border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50'
-                }`}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>{isVerified ? 'Verified' : 'Verify'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const previewMembers =
-                    selectedFamilyIds.length > 1
-                      ? selectedFamilyIds
-                          .map((fid) => (records || []).find((r) => r.id === fid))
-                          .filter(Boolean)
-                          .map((rec) => ({
-                            id: rec.id,
-                            name: [rec.title, rec.first_name, rec.last_name].filter(Boolean).join(' '),
-                            passport_number: (rec.passport_number || '').trim().toUpperCase(),
-                            status,
-                    remarks: remarks.trim(),
-                          }))
-                      : []
-                  const existingRec = editingVisaId
-                    ? (visas || []).find((item) => item.id === editingVisaId)
-                    : null
-                  const existingIdx = editingVisaId
-                    ? (visas || []).findIndex((item) => item.id === editingVisaId)
-                    : -1
-                  const appNumPreview = editingVisaId
-                    ? editingAppNumber ||
-                      formatGwuAppNumber(existingRec?.application_number) ||
-                      generateGwuAppNumber(
-                        groupName.trim() || customerName.trim(),
-                        (visas || []).slice(0, existingIdx >= 0 ? existingIdx : 0)
-                      )
-                    : generateGwuAppNumber(groupName.trim() || customerName.trim(), visas)
-                  setEmailPreviewData({
-                    applicationNumber: appNumPreview,
-                    vendorName: groupName.trim(),
-                    titleName:
-                      customerName.trim() || previewMembers[0]?.name || 'Valued Customer',
-                    email: customerEmail.trim(),
-                    country: country.trim(),
-                    visaType,
-                    passportNumber: passportNumber.trim().toUpperCase(),
-                    status,
-                    remarks: remarks.trim(),
-                    issueDate: issueDate.trim(),
-                    expiryDate: expiryDate.trim(),
-                    stageComment:
-                      normalizeVisaStage(status) === 'Pending'
-                        ? remarks.trim() || STAGE_PRESET_COMMENTS[status] || ''
-                        : notes.trim() || STAGE_PRESET_COMMENTS[status] || '',
-                    members: previewMembers,
-                  })
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-              >
-                <Mail className="h-3.5 w-3.5" />
-                <span>Preview Email</span>
-              </button>
-              <button
                 type="submit"
-                disabled={!isVerified || (normalizeVisaStage(status) === 'Pending' && !remarks.trim())}
+                disabled={normalizeVisaStage(status) === 'Pending' && !remarks.trim()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d6ce0] px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
+                <Mail className="h-3.5 w-3.5" />
                 {editingVisaId ? (
-                  <>
-                    <Mail className="h-3.5 w-3.5" />
-                    <span>Update Visa &amp; Send Email</span>
-                  </>
+                  <span>Update &amp; Send Visa</span>
                 ) : (
                   <span>
                     {selectedFamilyIds.length > 1
-                      ? `Save Group Visa (${selectedFamilyIds.length}) & Send Email`
-                      : 'Save Visa'}
+                      ? `Save & Send Group Visa (${selectedFamilyIds.length})`
+                      : 'Save & Send Visa'}
                   </span>
                 )}
               </button>

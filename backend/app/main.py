@@ -623,6 +623,18 @@ async def notifications_stream(request: Request):
     )
 
 
+@app.post("/api/notifications/broadcast")
+async def notifications_broadcast(
+    payload: Dict[str, Any],
+    caller: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    await _broadcast_notification_event({
+        "type": str(payload.get("type") or "refresh"),
+        "by": str(caller.get("email") or ""),
+    })
+    return {"broadcast": True}
+
+
 @app.get("/api/auth/approval-status")
 async def check_approval_status(email: str = "") -> Dict[str, Any]:
     clean_email = str(email or "").strip().lower()

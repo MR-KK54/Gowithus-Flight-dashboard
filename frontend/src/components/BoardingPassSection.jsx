@@ -56,15 +56,8 @@ export function isInternationalRoute(fromCode, toCode) {
 
 export function isAllowedBoardingPassFlight(flightNumber, fromCode, toCode) {
   const clean = (flightNumber || '').trim().toUpperCase().replace(/\s+/g, '')
-  const match = /^([A-Z0-9]{2})/.exec(clean)
-  const code = match ? match[1] : ''
-  if (!code) return false
-  if (ALLOWED_INTL_AIRLINE_CODES.has(code)) return true
-
-  if (isInternationalRoute(fromCode, toCode)) {
-    return false
-  }
-  return DOMESTIC_ONLY_AIRLINE_CODES.has(code)
+  const hasRoute = Boolean((fromCode || '').trim() || (toCode || '').trim())
+  return Boolean(clean || hasRoute)
 }
 
 function getAirlineCheckinInfo(flightNumber) {
@@ -239,7 +232,7 @@ export default function BoardingPassSection({
   const stageCounts = useMemo(() => {
     const counts = {}
     for (const s of BOARDING_PASS_STAGES) counts[s] = 0
-    for (const item of allLegs.filter((i) => i.within48h)) {
+    for (const item of allLegs) {
       counts[item.stage] = (counts[item.stage] || 0) + 1
     }
     return counts
@@ -248,7 +241,6 @@ export default function BoardingPassSection({
   const filteredLegs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return allLegs.filter((item) => {
-      if (!item.within48h) return false
       if (stageFilter !== 'ALL' && item.stage !== stageFilter) return false
       if (!q) return true
       return [

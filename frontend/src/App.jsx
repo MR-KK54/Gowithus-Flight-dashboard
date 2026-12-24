@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   Building2,
+  CalendarClock,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -471,12 +472,12 @@ function PassportDashboard({
   }, [loadTeamUsers])
 
   useEffect(() => {
-    if (!isSuperAdmin) return undefined
     let es = null
     try {
       es = new EventSource(getApiUrl('/api/notifications/stream'))
       es.onmessage = () => {
-        loadTeamUsers({ silent: true })
+        if (isSuperAdmin) loadTeamUsers({ silent: true })
+        loadLeaveRequests()
       }
     } catch {
       // Ignore SSE unsupported environment
@@ -487,14 +488,18 @@ function PassportDashboard({
       if (typeof BroadcastChannel !== 'undefined') {
         bc = new BroadcastChannel('gowithus_notifications_v1')
         bc.onmessage = () => {
-          loadTeamUsers({ silent: true })
+          if (isSuperAdmin) loadTeamUsers({ silent: true })
+          loadLeaveRequests()
         }
       }
     } catch {
       // Ignore BroadcastChannel errors
     }
 
-    const onFocus = () => loadTeamUsers({ silent: true })
+    const onFocus = () => {
+      if (isSuperAdmin) loadTeamUsers({ silent: true })
+      loadLeaveRequests()
+    }
     window.addEventListener('focus', onFocus)
 
     return () => {
@@ -502,7 +507,7 @@ function PassportDashboard({
       if (bc) bc.close()
       window.removeEventListener('focus', onFocus)
     }
-  }, [isSuperAdmin, loadTeamUsers])
+  }, [isSuperAdmin, loadTeamUsers, loadLeaveRequests])
 
   const slideNotifSeenKey = `gowithus_slide_seen_${userId}`
   const [slideNotif, setSlideNotif] = useState(null)
@@ -601,9 +606,30 @@ function PassportDashboard({
       defaultTab: 'dashboard',
       autoLiveFlightCheck: true,
       showFlightNotifications: true,
+      showSlideNotifications: false,
       compactView: false,
     })
   )
+  const [leaveRequests, setLeaveRequests] = useState([])
+  const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
+  const [leaveDraft, setLeaveDraft] = useState({
+    type: 'Leave Request',
+    date: '',
+    timeRange: '',
+    reason: '',
+  })
+  const [isSavingLeave, setIsSavingLeave] = useState(false)
+  const loadLeaveRequests = useCallback(async () => {
+    try {
+      const saved = await fetchAppSetting('leave_requests')
+      if (Array.isArray(saved)) setLeaveRequests(saved)
+    } catch {
+      // ignore load error
+    }
+  }, [])
+  useEffect(() => {
+    loadLeaveRequests()
+  }, [loadLeaveRequests])
   const [selfEditDraft, setSelfEditDraft] = useState({
     email: '',
     given_name: '',
@@ -1990,8 +2016,59 @@ function PassportDashboard({
           })
         }
       }
+      for (const req of leaveRequests) {
+        if (req.status === 'pending') {
+          const notifId = `leave-req-${req.id}`
+          list.push({
+            id: notifId,
+            moduleLabel: req.type || 'Leave Request',
+            title: 'Pending Approval',
+            message: `${req.user_name || req.user_email} (${req.date}${req.timeRange ? ` • ${req.timeRange}` : ''}) — ${req.reason}`,
+            receivedAt: req.created_at
+              ? new Date(req.created_at).toLocaleString('en-IN', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : getNotifReceivedAt(notifId),
+            actionLabel: 'View Details',
+            onAction: () => {
+              setIsNotificationOpen(false)
+              setIsLeaveModalOpen(true)
+            },
+            onApprove: async () => {
+              const nextList = leaveRequests.map((r) =>
+                r.id === req.id ? { ...r, status: 'approved', reviewed_at: new Date().toISOString() } : r
+              )
+              setLeaveRequests(nextList)
+              await upsertAppSetting('leave_requests', nextList).catch(() => {})
+              apiFetch('/api/notifications/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'leave_updated' }),
+              }).catch(() => {})
+              showToast(`Approved ${req.type} for ${req.user_name || req.user_email}.`)
+            },
+            onDecline: async () => {
+              const nextList = leaveRequests.map((r) =>
+                r.id === req.id ? { ...r, status: 'rejected', reviewed_at: new Date().toISOString() } : r
+              )
+              setLeaveRequests(nextList)
+              await upsertAppSetting('leave_requests', nextList).catch(() => {})
+              apiFetch('/api/notifications/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'leave_updated' }),
+              }).catch(() => {})
+              showToast(`Rejected ${req.type} for ${req.user_name || req.user_email}.`)
+            },
+          })
+        }
+      }
     }
-    if (canAccessModule('boarding_pass')) {
+    if (!isSuperAdmin && canAccessModule('boarding_pass')) {
       const nowMs = Date.now()
       const horizonMs = nowMs + 48 * 3600 * 1000
       const todayKey = new Date().toISOString().slice(0, 10)
@@ -2022,11 +2099,14 @@ function PassportDashboard({
     }
     return list.filter(
       (item) =>
-        item.id.startsWith('pending-user-') || !dismissedNotifIds.includes(item.id)
+        item.id.startsWith('pending-user-') ||
+        item.id.startsWith('leave-req-') ||
+        !dismissedNotifIds.includes(item.id)
     )
   })()
+  const visibleFlightAlerts = isSuperAdmin ? [] : flightAlerts
   const unreadNotificationCount =
-    flightAlerts.filter((a) => !readNotifIds.includes(a.key)).length +
+    visibleFlightAlerts.filter((a) => !readNotifIds.includes(a.key)).length +
     notifyItems.filter((item) => !readNotifIds.includes(item.id)).length
 
   useEffect(() => {
@@ -2084,9 +2164,14 @@ function PassportDashboard({
   }, [flightAlerts, notifyItems, userId, userSettingsPrefs.showFlightNotifications])
 
   useEffect(() => {
+    const canSlideAlerts = isSuperAdmin || userSettingsPrefs.showSlideNotifications === true
+    if (!canSlideAlerts) {
+      setSlideNotif(null)
+      return undefined
+    }
     const allBoxItems = [
-      ...(userSettingsPrefs.showFlightNotifications !== false
-        ? flightAlerts.map((a) => ({
+      ...(!isSuperAdmin && userSettingsPrefs.showFlightNotifications !== false
+        ? visibleFlightAlerts.map((a) => ({
             id: a.key,
             moduleLabel: 'Air Ticket',
             badgeLabel: a.flight_number || 'Flight Alert',
@@ -2103,6 +2188,7 @@ function PassportDashboard({
         .filter(
           (item) =>
             item.id.startsWith('pending-user-') ||
+            item.id.startsWith('leave-req-') ||
             userSettingsPrefs.showFlightNotifications !== false
         )
         .map((item) => ({
@@ -2158,7 +2244,7 @@ function PassportDashboard({
     if (!slideNotifTimerRef.current && slideNotifQueueRef.current.length > 0) {
       showNextSlide()
     }
-  }, [flightAlerts, notifyItems, userSettingsPrefs.showFlightNotifications])
+  }, [isSuperAdmin, visibleFlightAlerts, notifyItems, userSettingsPrefs.showFlightNotifications, userSettingsPrefs.showSlideNotifications])
 
   useEffect(() => {
     return () => {
@@ -2629,33 +2715,27 @@ function PassportDashboard({
           </div>
 
           <div className="relative flex items-center gap-2">
-            {isSuperAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileDraft(companyProfile)
-                    setProfileModalTab('company')
-                    setNewUserFeedback(null)
-                    setUserEditFeedback(null)
-                    setEditingUserEmail('')
-                    setEditUserDraft(null)
-                    loadTeamUsers()
-                    setIsAccountMenuOpen(false)
-                    setIsProfileModalOpen(true)
-                  }}
-                  title="Edit Company Profile"
-                  className="hidden items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-200 transition hover:bg-white/10 sm:flex"
-                >
-                  <span className="max-w-[130px] truncate">
-                    {companyProfile.companyName || companyProfile.shortName}
-                  </span>
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-                </button>
+            <button
+              type="button"
+              onClick={() => {
+                loadLeaveRequests()
+                setIsAccountMenuOpen(false)
+                setIsNotificationOpen(false)
+                setIsLeaveModalOpen(true)
+              }}
+              title="Leave Request & Permission"
+              className="relative hidden items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-white/10 sm:flex"
+            >
+              <CalendarClock className="h-3.5 w-3.5 text-sky-300" />
+              <span>Leave &amp; Permission</span>
+              {isSuperAdmin && leaveRequests.filter((r) => r.status === 'pending').length > 0 && (
+                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
+                  {leaveRequests.filter((r) => r.status === 'pending').length}
+                </span>
+              )}
+            </button>
 
-                <span className="hidden h-4 w-px bg-slate-600/70 sm:inline-block" />
-              </>
-            )}
+            <span className="hidden h-4 w-px bg-slate-600/70 sm:inline-block" />
 
             <div className="relative">
               <button
@@ -2720,7 +2800,7 @@ function PassportDashboard({
                     </div>
 
                     <div className="max-h-[70vh] space-y-2 overflow-y-auto p-2.5">
-                      {flightAlerts.length === 0 && notifyItems.length === 0 ? (
+                      {visibleFlightAlerts.length === 0 && notifyItems.length === 0 ? (
                         <div className="flex flex-col items-center justify-center rounded-xl bg-white py-10 text-center ring-1 ring-slate-200/70">
                           <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                             <Bell className="h-4 w-4" />
@@ -2730,7 +2810,7 @@ function PassportDashboard({
                         </div>
                       ) : (
                         <>
-                          {flightAlerts.map((alert) => (
+                          {visibleFlightAlerts.map((alert) => (
                             <div
                               key={alert.key}
                               className="rounded-xl bg-white p-3 shadow-2xs ring-1 ring-amber-200/90 transition hover:ring-amber-300"
@@ -2904,7 +2984,7 @@ function PassportDashboard({
                       )}
                     </div>
 
-                    {(flightAlerts.length > 0 || notifyItems.length > 0) && (
+                    {(visibleFlightAlerts.length > 0 || notifyItems.length > 0) && (
                       <div className="flex items-center justify-end border-t border-slate-200/70 bg-white px-3 py-2">
                         <button
                           type="button"
@@ -2993,7 +3073,7 @@ function PassportDashboard({
                           }}
                           className="font-medium text-[#2474E5] hover:underline"
                         >
-                          My Account
+                          Company Profile
                         </button>
                       )}
                       <button
@@ -4896,6 +4976,232 @@ function PassportDashboard({
         </div>
       )}
 
+      {/* Leave Request & Permission Modal */}
+      {isLeaveModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-[#2474E5]" />
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Leave Request &amp; Permission
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLeaveModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {!isSuperAdmin && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  if (!leaveDraft.date.trim() || !leaveDraft.reason.trim()) return
+                  setIsSavingLeave(true)
+                  try {
+                    const entry = {
+                      id: `lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      type: leaveDraft.type,
+                      date: leaveDraft.date.trim(),
+                      timeRange: leaveDraft.timeRange.trim(),
+                      reason: leaveDraft.reason.trim(),
+                      user_email: normalizedUserEmail || userEmail,
+                      user_name: displayUserName || userName || normalizedUserEmail,
+                      status: 'pending',
+                      created_at: new Date().toISOString(),
+                    }
+                    const nextList = [entry, ...leaveRequests]
+                    setLeaveRequests(nextList)
+                    await upsertAppSetting('leave_requests', nextList)
+                    apiFetch('/api/notifications/broadcast', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ type: 'leave_created' }),
+                    }).catch(() => {})
+                    setLeaveDraft({
+                      type: 'Leave Request',
+                      date: '',
+                      timeRange: '',
+                      reason: '',
+                    })
+                    showToast(`${entry.type} submitted for Admin approval.`)
+                  } catch (err) {
+                    showToast(err?.message || 'Failed to submit request.', 'error')
+                  } finally {
+                    setIsSavingLeave(false)
+                  }
+                }}
+                className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Request Type
+                    <select
+                      value={leaveDraft.type}
+                      onChange={(e) =>
+                        setLeaveDraft((prev) => ({ ...prev, type: e.target.value }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                    >
+                      <option value="Leave Request">Leave Request</option>
+                      <option value="Permission">Permission</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Date
+                    <input
+                      type="date"
+                      required
+                      value={leaveDraft.date}
+                      onChange={(e) =>
+                        setLeaveDraft((prev) => ({ ...prev, date: e.target.value }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                </div>
+                {leaveDraft.type === 'Permission' && (
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Time / Duration
+                    <input
+                      type="text"
+                      value={leaveDraft.timeRange}
+                      onChange={(e) =>
+                        setLeaveDraft((prev) => ({ ...prev, timeRange: e.target.value }))
+                      }
+                      placeholder="e.g. 10:00 AM - 12:00 PM (2 hrs)"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                    />
+                  </label>
+                )}
+                <label className="block text-xs font-semibold text-slate-700">
+                  Reason
+                  <textarea
+                    rows={2}
+                    required
+                    value={leaveDraft.reason}
+                    onChange={(e) =>
+                      setLeaveDraft((prev) => ({ ...prev, reason: e.target.value }))
+                    }
+                    placeholder="Enter reason for leave or permission..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
+                  />
+                </label>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={isSavingLeave}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8] disabled:opacity-60"
+                  >
+                    {isSavingLeave && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Submit Request</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                {isSuperAdmin ? 'Staff Leave & Permission Requests' : 'My Requests'}
+              </h3>
+              {leaveRequests
+                .filter((r) => isSuperAdmin || r.user_email === (normalizedUserEmail || userEmail))
+                .map((req) => (
+                  <div
+                    key={req.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          {req.type} • {req.date}
+                          {req.timeRange ? ` (${req.timeRange})` : ''}
+                        </p>
+                        {isSuperAdmin && (
+                          <p className="text-[11px] font-medium text-slate-600">
+                            {req.user_name} ({req.user_email})
+                          </p>
+                        )}
+                        <p className="mt-1 text-slate-600">{req.reason}</p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          req.status === 'approved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : req.status === 'rejected'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {req.status}
+                      </span>
+                    </div>
+                    {isSuperAdmin && req.status === 'pending' && (
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextList = leaveRequests.map((r) =>
+                              r.id === req.id
+                                ? { ...r, status: 'approved', reviewed_at: new Date().toISOString() }
+                                : r
+                            )
+                            setLeaveRequests(nextList)
+                            await upsertAppSetting('leave_requests', nextList).catch(() => {})
+                            apiFetch('/api/notifications/broadcast', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ type: 'leave_updated' }),
+                            }).catch(() => {})
+                            showToast(`Approved ${req.type} for ${req.user_name}.`)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextList = leaveRequests.map((r) =>
+                              r.id === req.id
+                                ? { ...r, status: 'rejected', reviewed_at: new Date().toISOString() }
+                                : r
+                            )
+                            setLeaveRequests(nextList)
+                            await upsertAppSetting('leave_requests', nextList).catch(() => {})
+                            apiFetch('/api/notifications/broadcast', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ type: 'leave_updated' }),
+                            }).catch(() => {})
+                            showToast(`Rejected ${req.type} for ${req.user_name}.`)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+                        >
+                          <X className="h-3 w-3" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              {leaveRequests.filter(
+                (r) => isSuperAdmin || r.user_email === (normalizedUserEmail || userEmail)
+              ).length === 0 && (
+                <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-400">
+                  No leave or permission requests yet.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Company Profile & User Management Modal */}
       {isProfileModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
@@ -4907,7 +5213,7 @@ function PassportDashboard({
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-slate-700" />
-                <h2 className="text-sm font-extrabold text-slate-900">Profile &amp; Team Access</h2>
+                <h2 className="text-sm font-extrabold text-slate-900">Company Profile</h2>
               </div>
               <button
                 type="button"
@@ -4915,20 +5221,6 @@ function PassportDashboard({
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-2">
-              <button
-                type="button"
-                onClick={() => setProfileModalTab('company')}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  profileModalTab === 'company'
-                    ? 'bg-[#2474E5] text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                Company Profile
               </button>
             </div>
 
@@ -6760,6 +7052,28 @@ function PassportDashboard({
                           const next = {
                             ...userSettingsPrefs,
                             showFlightNotifications: e.target.checked,
+                          }
+                          setUserSettingsPrefs(next)
+                          try {
+                            localStorage.setItem(
+                              getUserStorageKey(userId, 'gowithus_user_prefs_v1'),
+                              JSON.stringify(next)
+                            )
+                          } catch {}
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#2474E5]"
+                      />
+                    </label>
+
+                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700">
+                      <span>Show Slide Notifications</span>
+                      <input
+                        type="checkbox"
+                        checked={userSettingsPrefs.showSlideNotifications === true}
+                        onChange={(e) => {
+                          const next = {
+                            ...userSettingsPrefs,
+                            showSlideNotifications: e.target.checked,
                           }
                           setUserSettingsPrefs(next)
                           try {
