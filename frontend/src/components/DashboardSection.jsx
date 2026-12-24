@@ -240,11 +240,12 @@ export default function DashboardSection({
       const outTs = parseDepartureTimestamp(ev.travel_date, ev.departure_time)
       if (outTs !== null) {
         const hoursLeft = (outTs - nowMs) / (1000 * 60 * 60)
-        if (hoursLeft >= 0 && hoursLeft <= 48) {
+        if (hoursLeft >= 0) {
           boardingPassAlerts.push({
             key: `${ev.id}-outbound`,
             ev,
             leg: 'Outbound',
+            isInternational: isInternationalRoute(ev.travel_from, ev.travel_to || ev.destination),
             passenger_name: ev.passenger_name,
             flight_number: ev.flight_number,
             pnr: ev.pnr,
@@ -264,11 +265,15 @@ export default function DashboardSection({
         const retTs = parseDepartureTimestamp(ev.return_date, ev.return_departure_time)
         if (retTs !== null) {
           const hoursLeft = (retTs - nowMs) / (1000 * 60 * 60)
-          if (hoursLeft >= 0 && hoursLeft <= 48) {
+          if (hoursLeft >= 0) {
             boardingPassAlerts.push({
               key: `${ev.id}-return`,
               ev,
               leg: 'Return',
+              isInternational: isInternationalRoute(
+                ev.return_from || ev.travel_to,
+                ev.return_to || ev.travel_from
+              ),
               passenger_name: ev.passenger_name,
               flight_number: ev.return_flight_number || ev.flight_number,
               pnr: ev.pnr,
@@ -422,17 +427,21 @@ export default function DashboardSection({
 
             {analytics.boardingPassAlerts.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-400">
-                No departures within the next 48 hours.
+                No upcoming departures found.
               </p>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
                 {analytics.boardingPassAlerts.map((item) => {
-                  const hrs = Math.floor(item.hoursLeft)
-                  const mins = Math.max(0, Math.round((item.hoursLeft - hrs) * 60))
+                  const totalHrs = Math.floor(item.hoursLeft)
+                  const days = Math.floor(totalHrs / 24)
+                  const hrs = totalHrs % 24
+                  const mins = Math.max(0, Math.round((item.hoursLeft - totalHrs) * 60))
+                  const countdownLabel =
+                    days > 0 ? `In ${days}d ${hrs}h` : `In ${hrs}h ${mins}m`
                   const stage =
                     boardingStages[item.key] ||
                     item.ev?.boarding_pass_status ||
-                    'Web Check-in Open'
+                    (item.hoursLeft <= 48 && !item.isInternational ? 'Web Check-in Open' : 'Pending')
                   const isIssued =
                     stage === 'Completed & Sent to WhatsApp / Email' ||
                     stage === 'Boarding Pass Issued' ||
@@ -450,11 +459,22 @@ export default function DashboardSection({
                           className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                             isIssued
                               ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
+                              : item.hoursLeft <= 48
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-100 text-slate-700'
                           }`}
                         >
                           <AlertTriangle className="h-3 w-3" />
-                          In {hrs}h {mins}m
+                          {countdownLabel}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            item.isInternational
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-sky-100 text-sky-700'
+                          }`}
+                        >
+                          {item.isInternational ? 'International' : 'Domestic'}
                         </span>
                         <span className="font-semibold text-slate-900">
                           {item.passenger_name || item.ev?.passenger_name || 'Passenger'}

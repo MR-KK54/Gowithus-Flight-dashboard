@@ -366,18 +366,16 @@ export default function BoardingPassSection({
                     </span>
                   </div>
 
-                  <div className="flex shrink-0 items-center lg:w-40 lg:justify-end">
-                    {item.within48h && (
-                      item.isInternational ? (
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-                          International • {formatHoursRemaining(item.hoursLeft)}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                          <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
-                          {formatHoursRemaining(item.hoursLeft)}
-                        </span>
-                      )
+                  <div className="flex shrink-0 items-center lg:w-44 lg:justify-end">
+                    {item.isInternational ? (
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        International • {formatHoursRemaining(item.hoursLeft)}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                        {item.within48h && <AlertTriangle className="h-2.5 w-2.5 text-amber-600" />}
+                        Domestic • {formatHoursRemaining(item.hoursLeft)}
+                      </span>
                     )}
                   </div>
 
