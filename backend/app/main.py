@@ -1,8 +1,11 @@
 """FastAPI backend for Gowithus Passport Data Retrieving Tool."""
 
+import base64
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 import gc
+import hashlib
+import hmac
 import html
 import json
 import logging
@@ -12,9 +15,10 @@ import re
 import smtplib
 import ssl
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
@@ -584,8 +588,186 @@ async def register_send_otp(payload: RegisterPendingRequest) -> Dict[str, Any]:
     }
 
 
+def _approval_secret() -> str:
+    return (
+        os.getenv("APPROVAL_SIGNING_SECRET", "").strip()
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+        or "gowithus-approval-fallback"
+    )
+
+
+def _sign_approval_token(user_id: str, email: str, action: str, ttl_seconds: int = 7 * 86400) -> str:
+    import time
+
+    exp = int(time.time()) + ttl_seconds
+    payload_str = json.dumps({"uid": user_id, "email": email, "act": action, "exp": exp}, separators=(",", ":"))
+    b64 = base64.urlsafe_b64encode(payload_str.encode("utf-8")).decode("ascii").rstrip("=")
+    sig = hmac.new(_approval_secret().encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def _verify_approval_token(token: str) -> Optional[Dict[str, Any]]:
+    import time
+
+    if not token or "." not in token:
+        return None
+    b64, sig = token.split(".", 1)
+    expected = hmac.new(_approval_secret().encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    padded = b64 + "=" * (-len(b64) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None
+    if time.time() > float(data.get("exp") or 0):
+        return None
+    return data
+
+
+def _build_admin_approval_email(
+    full_name: str,
+    email: str,
+    contact_no: str,
+    approve_url: str,
+    deny_url: str,
+) -> Tuple[str, str]:
+    safe_name = html.escape(full_name or email)
+    safe_email = html.escape(email)
+    safe_mobile = html.escape(contact_no or "Not provided")
+    safe_approve = html.escape(approve_url, quote=True)
+    safe_deny = html.escape(deny_url, quote=True)
+
+    plain = (
+        f"New User Registration Pending Approval\n\n"
+        f"Name: {full_name or email}\n"
+        f"Email: {email}\n"
+        f"Mobile: {contact_no or 'Not provided'}\n\n"
+        f"Approve: {approve_url}\n"
+        f"Deny: {deny_url}\n"
+    )
+    html_body = f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;background:#f4f7fb;padding:24px;color:#0f172a;">
+      <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+        <div style="background:#2474e5;color:#ffffff;padding:16px 24px;">
+          <h2 style="margin:0;font-size:17px;">New Registration Request — Admin Approval</h2>
+        </div>
+        <div style="padding:22px 24px;">
+          <p style="margin:0 0 14px;font-size:14px;color:#334155;">
+            A new staff user has verified their email OTP and is waiting for your approval:
+          </p>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:20px;font-size:13px;">
+            <tr>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;width:120px;">Full Name</td>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;">{safe_name}</td>
+            </tr>
+            <tr>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Email</td>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;">{safe_email}</td>
+            </tr>
+            <tr>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Mobile</td>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;">{safe_mobile}</td>
+            </tr>
+            <tr>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Role</td>
+              <td style="padding:8px 10px;border:1px solid #e2e8f0;">Staff (Pending Approval)</td>
+            </tr>
+          </table>
+          <div style="text-align:center;margin:20px 0 8px;">
+            <a href="{safe_approve}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:bold;font-size:13px;padding:11px 24px;border-radius:8px;margin-right:10px;">
+              Approve User
+            </a>
+            <a href="{safe_deny}" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;font-weight:bold;font-size:13px;padding:11px 24px;border-radius:8px;">
+              Deny Request
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+    return plain, html_body
+
+
+@app.get("/api/auth/admin-approval", response_class=HTMLResponse)
+async def handle_admin_approval_link(token: str = "") -> HTMLResponse:
+    data = _verify_approval_token(token)
+    if not data:
+        return HTMLResponse(
+            "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+            "<h2 style='color:#dc2626;'>Invalid or Expired Approval Link</h2>"
+            "<p>Please approve or deny this user from the dashboard Staff section.</p></body></html>",
+            status_code=400,
+        )
+
+    user_id = str(data.get("uid") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    action = str(data.get("act") or "").strip().lower()
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not service_key or not user_id or action not in ("approve", "deny"):
+        return HTMLResponse(
+            "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+            "<h2 style='color:#dc2626;'>Configuration Error</h2></body></html>",
+            status_code=500,
+        )
+
+    supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=15.0, verify=ssl.create_default_context()) as client:
+        user_resp = await client.get(f"{supabase_url}/auth/v1/admin/users/{user_id}", headers=headers)
+        if user_resp.status_code != 200:
+            return HTMLResponse(
+                "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+                "<h2>User Not Found</h2><p>This registration may have already been processed or removed.</p></body></html>",
+                status_code=404,
+            )
+        u_obj = user_resp.json() or {}
+        meta = u_obj.get("user_metadata") or {}
+        full_name = str(meta.get("full_name") or email)
+
+        if action == "approve":
+            next_meta = {**meta, "approved": True}
+            upd = await client.put(
+                f"{supabase_url}/auth/v1/admin/users/{user_id}",
+                headers=headers,
+                json={"user_metadata": next_meta},
+            )
+            if upd.status_code not in (200, 204):
+                return HTMLResponse(
+                    "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+                    "<h2 style='color:#dc2626;'>Failed to Approve User</h2></body></html>",
+                    status_code=502,
+                )
+            return HTMLResponse(
+                f"<html><body style='font-family:sans-serif;background:#f4f7fb;padding:40px;text-align:center;'>"
+                f"<div style='max-width:440px;margin:0 auto;background:#fff;padding:28px;border-radius:12px;border:1px solid #e2e8f0;'>"
+                f"<h2 style='color:#16a34a;margin-top:0;'>User Approved</h2>"
+                f"<p style='color:#334155;'><strong>{html.escape(full_name)}</strong> ({html.escape(email)}) now has access to the dashboard.</p>"
+                f"</div></body></html>"
+            )
+
+        del_resp = await client.delete(f"{supabase_url}/auth/v1/admin/users/{user_id}", headers=headers)
+        if del_resp.status_code not in (200, 204):
+            return HTMLResponse(
+                "<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+                "<h2 style='color:#dc2626;'>Failed to Deny Request</h2></body></html>",
+                status_code=502,
+            )
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#f4f7fb;padding:40px;text-align:center;'>"
+            f"<div style='max-width:440px;margin:0 auto;background:#fff;padding:28px;border-radius:12px;border:1px solid #e2e8f0;'>"
+            f"<h2 style='color:#dc2626;margin-top:0;'>Registration Denied</h2>"
+            f"<p style='color:#334155;'>The registration request for <strong>{html.escape(full_name)}</strong> ({html.escape(email)}) has been denied and removed.</p>"
+            f"</div></body></html>"
+        )
+
+
 @app.post("/api/auth/register-verify-otp")
-async def register_verify_otp(payload: RegisterVerifyOtpRequest) -> Dict[str, Any]:
+async def register_verify_otp(payload: RegisterVerifyOtpRequest, request: Request) -> Dict[str, Any]:
     import time
 
     clean_email = str(payload.email or "").strip().lower()
@@ -634,9 +816,42 @@ async def register_verify_otp(payload: RegisterVerifyOtpRequest) -> Dict[str, An
         )
         if resp.status_code in (200, 201):
             smtp_verified = bool(record.get("smtp_verified"))
+            created_user = resp.json() if resp.content else {}
+            created_uid = str(created_user.get("id") or "").strip()
             _PENDING_REG_OTPS.pop(clean_email, None)
+
+            if created_uid:
+                origin_base = (
+                    os.getenv("PUBLIC_APP_URL", "").strip()
+                    or str(request.headers.get("origin") or "").strip()
+                    or str(request.base_url)
+                ).rstrip("/")
+                approve_tok = _sign_approval_token(created_uid, clean_email, "approve")
+                deny_tok = _sign_approval_token(created_uid, clean_email, "deny")
+                approve_url = f"{origin_base}/api/auth/admin-approval?{urlencode({'token': approve_tok})}"
+                deny_url = f"{origin_base}/api/auth/admin-approval?{urlencode({'token': deny_tok})}"
+                plain_body, html_body = _build_admin_approval_email(
+                    record["full_name"],
+                    clean_email,
+                    record["contact_no"],
+                    approve_url,
+                    deny_url,
+                )
+                try:
+                    _send_smtp_email(
+                        f"New Staff Registration Approval: {record['full_name']}",
+                        plain_body,
+                        sorted(SUPER_ADMIN_EMAILS),
+                        cc=[],
+                        html_body=html_body,
+                        include_default_cc=False,
+                    )
+                except Exception as mail_err:
+                    logger.warning("Failed to send admin approval email: %s", mail_err)
+
             return {
                 "created": True,
+                "approved": False,
                 "email": clean_email,
                 "smtp_host": auto_smtp["host"],
                 "smtp_port": auto_smtp["port"],
