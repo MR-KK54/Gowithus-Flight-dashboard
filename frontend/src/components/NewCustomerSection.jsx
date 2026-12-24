@@ -1146,7 +1146,9 @@ export default function NewCustomerSection({
               )}
               {passportPages[activePageIndex]?.preview_url ||
               passportPreviewImage ||
-              (passportDocDataUrl && passportDocDataUrl.startsWith('data:image/')) ? (
+              (passportDocDataUrl &&
+                (passportDocDataUrl.startsWith('data:image/') ||
+                  /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(passportDocDataUrl))) ? (
                 <img
                   src={
                     passportPages[activePageIndex]?.preview_url ||
@@ -1161,13 +1163,21 @@ export default function NewCustomerSection({
                   }}
                   className="max-h-full max-w-full object-contain"
                 />
+              ) : passportDocDataUrl &&
+                (passportDocDataUrl.startsWith('data:application/pdf') ||
+                  /\.pdf(\?|$)/i.test(passportDocDataUrl) ||
+                  /\.pdf$/i.test(passportDocFileName || '')) ? (
+                <iframe
+                  src={`${passportDocDataUrl}#toolbar=0&navpanes=0`}
+                  title="Passport PDF Preview"
+                  className="h-full w-full rounded bg-white"
+                />
               ) : passportDocDataUrl ? (
-                <div className="flex flex-col items-center gap-2 px-4 text-center text-[#2474E5]">
-                  <FileText className="h-10 w-10" />
-                  <span className="max-w-full truncate text-xs font-semibold text-slate-700">
-                    {passportDocFileName}
-                  </span>
-                </div>
+                <iframe
+                  src={passportDocDataUrl}
+                  title={passportDocFileName || 'Document Preview'}
+                  className="h-full w-full rounded bg-white"
+                />
               ) : (
                 <button
                   type="button"
