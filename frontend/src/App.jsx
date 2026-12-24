@@ -5078,7 +5078,7 @@ function PassportDashboard({
       {/* Leave Request & Permission Modal */}
       {isLeaveModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl flex flex-col">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl flex flex-col">
             <div className="flex items-center justify-between bg-[#0F172A] px-5 py-3.5 text-white">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2474E5]/20 text-sky-300">
@@ -5111,7 +5111,7 @@ function PassportDashboard({
                   : null
                 const monthLabel = stats
                   ? new Date(`${stats.monthKey}-01T00:00:00`).toLocaleString('en-US', {
-                      month: 'short',
+                      month: 'long',
                       year: 'numeric',
                     })
                   : ''
@@ -5138,8 +5138,8 @@ function PassportDashboard({
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 truncate text-[11px] text-slate-600">
-                        {stats ? `${monthLabel} • ` : ''}&gt;1 day ={' '}
+                      <p className="mt-1.5 whitespace-nowrap text-[11px] text-slate-600">
+                        {stats ? `${monthLabel} • ` : ''}More than 1 day ={' '}
                         <span className="font-bold text-red-600">LOP</span>
                       </p>
                     </div>
@@ -5165,8 +5165,8 @@ function PassportDashboard({
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 truncate text-[11px] text-slate-600">
-                        {stats ? `${monthLabel} • ` : ''}&gt;2 hrs ={' '}
+                      <p className="mt-1.5 whitespace-nowrap text-[11px] text-slate-600">
+                        {stats ? `${monthLabel} • ` : ''}Over 2 hrs ={' '}
                         <span className="font-bold text-amber-700">Half Day Leave</span>
                       </p>
                     </div>
