@@ -1113,6 +1113,32 @@ function PassportDashboard({
   )
   const [hotelOpenAdd, setHotelOpenAdd] = useState(false)
   const [travelOpenAdd, setTravelOpenAdd] = useState(false)
+  const [sidebarNavSeq, setSidebarNavSeq] = useState(0)
+  const navigateFromSidebar = (tab, { openAdd = false } = {}) => {
+    setIsNotificationOpen(false)
+    setIsAccountMenuOpen(false)
+    setIsSettingsModalOpen(false)
+    setIsLeaveModalOpen(false)
+    setMobileMenuOpen(false)
+    setSidebarNavSeq((n) => n + 1)
+    if (tab === 'travel') {
+      setInitialViewingTravel(null)
+      setTravelOpenAdd(openAdd)
+    } else if (tab === 'tour_calendar') {
+      setTourOpenAdd(openAdd)
+    } else if (tab === 'hotel') {
+      setHotelOpenAdd(openAdd)
+    } else if (tab === 'visa') {
+      setInitialViewingVisa(null)
+      setVisaStatusFilter('ALL')
+      setVisaOpenAdd(openAdd)
+      setVisaResetKey((k) => k + 1)
+    } else if (tab === 'new_customer') {
+      setEditingCustomerRecord(null)
+      setNewCustomerFamilyHead(null)
+    }
+    setActiveTab(tab)
+  }
   const [editingCustomerRecord, setEditingCustomerRecord] = useState(null)
   const [newCustomerFamilyHead, setNewCustomerFamilyHead] = useState(null)
   const [hasNewCustomerDraft, setHasNewCustomerDraft] = useState(() => {
@@ -3392,10 +3418,7 @@ function PassportDashboard({
               {canAccessModule('dashboard') && (
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('dashboard')
-                  setMobileMenuOpen(false)
-                }}
+                onClick={() => navigateFromSidebar('dashboard')}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'dashboard'
                     ? 'bg-[#2474E5] text-white shadow-xs'
@@ -3419,10 +3442,7 @@ function PassportDashboard({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveTab('customers')
-                    setMobileMenuOpen(false)
-                  }}
+                  onClick={() => navigateFromSidebar('customers')}
                   className="flex flex-1 items-center gap-2.5 text-left"
                 >
                   <Database className="h-4 w-4 shrink-0" />
@@ -3430,11 +3450,9 @@ function PassportDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingCustomerRecord(null)
-                    setNewCustomerFamilyHead(null)
-                    setActiveTab('new_customer')
-                    setMobileMenuOpen(false)
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigateFromSidebar('new_customer')
                   }}
                   title="New Customer"
                   aria-label="New Customer"
@@ -3459,12 +3477,7 @@ function PassportDashboard({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setInitialViewingTravel(null)
-                    setTravelOpenAdd(false)
-                    setActiveTab('travel')
-                    setMobileMenuOpen(false)
-                  }}
+                  onClick={() => navigateFromSidebar('travel', { openAdd: false })}
                   className="flex flex-1 items-center gap-2.5 text-left"
                 >
                   <CalendarDays className="h-4 w-4 shrink-0" />
@@ -3472,11 +3485,9 @@ function PassportDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setInitialViewingTravel(null)
-                    setTravelOpenAdd(true)
-                    setActiveTab('travel')
-                    setMobileMenuOpen(false)
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigateFromSidebar('travel', { openAdd: true })
                   }}
                   title="Add Air Ticket"
                   aria-label="Add Air Ticket"
@@ -3495,10 +3506,7 @@ function PassportDashboard({
                 <div className="ml-4 border-l-2 border-slate-200 pl-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveTab('boarding_pass')
-                      setMobileMenuOpen(false)
-                    }}
+                    onClick={() => navigateFromSidebar('boarding_pass')}
                     className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition ${
                       activeTab === 'boarding_pass'
                         ? 'bg-[#2474E5] text-white shadow-xs'
@@ -3521,11 +3529,7 @@ function PassportDashboard({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setTourOpenAdd(false)
-                    setActiveTab('tour_calendar')
-                    setMobileMenuOpen(false)
-                  }}
+                  onClick={() => navigateFromSidebar('tour_calendar', { openAdd: false })}
                   className="flex flex-1 items-center gap-2.5 text-left"
                 >
                   <CalendarDays className="h-4 w-4 shrink-0" />
@@ -3533,10 +3537,9 @@ function PassportDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setTourOpenAdd(true)
-                    setActiveTab('tour_calendar')
-                    setMobileMenuOpen(false)
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigateFromSidebar('tour_calendar', { openAdd: true })
                   }}
                   title="Add Tour"
                   aria-label="Add Tour"
@@ -3561,11 +3564,7 @@ function PassportDashboard({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setHotelOpenAdd(false)
-                    setActiveTab('hotel')
-                    setMobileMenuOpen(false)
-                  }}
+                  onClick={() => navigateFromSidebar('hotel', { openAdd: false })}
                   className="flex flex-1 items-center gap-2.5 text-left"
                 >
                   <Hotel className="h-4 w-4 shrink-0" />
@@ -3573,10 +3572,9 @@ function PassportDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setHotelOpenAdd(true)
-                    setActiveTab('hotel')
-                    setMobileMenuOpen(false)
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigateFromSidebar('hotel', { openAdd: true })
                   }}
                   title="Add Hotel"
                   aria-label="Add Hotel"
@@ -3601,14 +3599,7 @@ function PassportDashboard({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setInitialViewingVisa(null)
-                    setVisaStatusFilter('ALL')
-                    setVisaOpenAdd(false)
-                    setVisaResetKey((k) => k + 1)
-                    setActiveTab('visa')
-                    setMobileMenuOpen(false)
-                  }}
+                  onClick={() => navigateFromSidebar('visa', { openAdd: false })}
                   className="flex flex-1 items-center gap-2.5 text-left"
                 >
                   <FileBadge2 className="h-4 w-4 shrink-0" />
@@ -3616,12 +3607,9 @@ function PassportDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setInitialViewingVisa(null)
-                    setVisaStatusFilter('ALL')
-                    setVisaOpenAdd(true)
-                    setActiveTab('visa')
-                    setMobileMenuOpen(false)
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigateFromSidebar('visa', { openAdd: true })
                   }}
                   title="Add Visa"
                   aria-label="Add Visa"
@@ -3639,10 +3627,7 @@ function PassportDashboard({
               {canAccessModule('flight_report') && (
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('flight_report')
-                  setMobileMenuOpen(false)
-                }}
+                onClick={() => navigateFromSidebar('flight_report')}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   activeTab === 'flight_report'
                     ? 'bg-[#2474E5] text-white shadow-xs'
@@ -4195,6 +4180,7 @@ function PassportDashboard({
           {/* Tour Calendar Page */}
           {activeTab === 'tour_calendar' && (
             <TourCalendarSection
+              key={`tour-${tourOpenAdd ? 'add' : 'view'}-${sidebarNavSeq}`}
               tours={tourEvents}
               records={confirmedRecords}
               openAddInitially={tourOpenAdd}
@@ -4228,6 +4214,7 @@ function PassportDashboard({
           {/* Hotel Page */}
           {activeTab === 'hotel' && (
             <HotelCalendarSection
+              key={`hotel-${hotelOpenAdd ? 'add' : 'view'}-${sidebarNavSeq}`}
               hotels={hotelEvents}
               records={confirmedRecords}
               openAddInitially={hotelOpenAdd}
@@ -4288,6 +4275,7 @@ function PassportDashboard({
           {/* Travel Calendar Page */}
           {activeTab === 'travel' && (
             <TravelCalendarSection
+              key={`travel-${travelOpenAdd ? 'add' : 'view'}-${sidebarNavSeq}`}
               events={travelEvents}
               records={confirmedRecords}
               openAddInitially={travelOpenAdd}

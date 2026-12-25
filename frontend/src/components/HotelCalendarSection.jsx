@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Calendar,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileText,
   Hotel,
   MapPin,
@@ -14,8 +16,55 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import DateField from './DateField'
 import HotelVoucherDocument, { buildHotelVoucherPrintHtml } from './HotelVoucherDocument'
+
+function HotelDateInput({ value, onChange, placeholder = 'DD/MM/YYYY', required = false }) {
+  const pickerRef = useRef(null)
+  const isoVal = (() => {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((value || '').trim())
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : ''
+  })()
+
+  return (
+    <div className="relative flex items-center">
+      <input
+        type="text"
+        required={required}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        maxLength={10}
+        className="h-[34px] w-full rounded-lg border border-slate-300 bg-white pl-3 pr-8 text-xs text-slate-800 placeholder-slate-400 focus:border-[#2474E5] focus:outline-none"
+      />
+      <button
+        type="button"
+        onClick={() => {
+          if (pickerRef.current?.showPicker) {
+            pickerRef.current.showPicker()
+          } else {
+            pickerRef.current?.click()
+          }
+        }}
+        className="absolute right-1.5 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+        title="Pick date"
+      >
+        <Calendar className="h-3.5 w-3.5" />
+      </button>
+      <input
+        ref={pickerRef}
+        type="date"
+        value={isoVal}
+        onChange={(e) => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((e.target.value || '').trim())
+          if (m) onChange(`${m[3]}/${m[2]}/${m[1]}`)
+        }}
+        className="pointer-events-none absolute right-0 top-0 h-0 w-0 opacity-0"
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+    </div>
+  )
+}
 
 function parseDdmmyyyy(val) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((val || '').trim())
@@ -75,6 +124,7 @@ export default function HotelCalendarSection({
   }, [openMenu])
 
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false)
+  const [pendingVoucherPrompt, setPendingVoucherPrompt] = useState(null)
   const customerBoxRef = useRef(null)
 
   const [voucherDate, setVoucherDate] = useState(getTodayDdmmyyyy)
@@ -310,6 +360,8 @@ export default function HotelCalendarSection({
     setShowAddForm(false)
     if (openVoucherAfter) {
       setVoucherHotel(payload)
+    } else {
+      setPendingVoucherPrompt(payload)
     }
   }
 
@@ -367,7 +419,7 @@ export default function HotelCalendarSection({
                     if (records.length > 0) setCustomerDropdownOpen(true)
                   }}
                   placeholder="Search customer or type guest name..."
-                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  className="h-[34px] w-full rounded-lg border border-slate-300 bg-white pl-8 pr-7 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
                 />
                 {passengerName && (
                   <button
@@ -422,7 +474,7 @@ export default function HotelCalendarSection({
                 value={hotelName}
                 onChange={(e) => setHotelName(e.target.value)}
                 placeholder="e.g. BEST WESTERN PREMIER"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
@@ -430,7 +482,7 @@ export default function HotelCalendarSection({
               <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Voucher Date
               </label>
-              <DateField
+              <HotelDateInput
                 value={voucherDate}
                 onChange={setVoucherDate}
                 placeholder="DD/MM/YYYY"
@@ -446,7 +498,7 @@ export default function HotelCalendarSection({
                 value={hotelAddress}
                 onChange={(e) => setHotelAddress(e.target.value)}
                 placeholder="e.g. Gut Kronsberg 1, Hannover, 30539"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
@@ -459,7 +511,7 @@ export default function HotelCalendarSection({
                 value={hotelContact}
                 onChange={(e) => setHotelContact(e.target.value)}
                 placeholder="e.g. +49 511 8740"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
@@ -467,7 +519,7 @@ export default function HotelCalendarSection({
               <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Check-in Date *
               </label>
-              <DateField
+              <HotelDateInput
                 value={checkInDate}
                 onChange={setCheckInDate}
                 placeholder="DD/MM/YYYY"
@@ -479,7 +531,7 @@ export default function HotelCalendarSection({
               <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                 Check-out Date
               </label>
-              <DateField
+              <HotelDateInput
                 value={checkOutDate}
                 onChange={setCheckOutDate}
                 placeholder="DD/MM/YYYY"
@@ -495,7 +547,7 @@ export default function HotelCalendarSection({
                 value={confirmationNo}
                 onChange={(e) => setConfirmationNo(e.target.value)}
                 placeholder="e.g. BK051579/1"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
@@ -509,7 +561,7 @@ export default function HotelCalendarSection({
                   value={noOfAdults}
                   onChange={(e) => setNoOfAdults(e.target.value)}
                   placeholder="e.g. 02"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
                 />
               </div>
 
@@ -522,7 +574,7 @@ export default function HotelCalendarSection({
                   value={noOfCnb}
                   onChange={(e) => setNoOfCnb(e.target.value)}
                   placeholder="e.g. 0"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
                 />
               </div>
 
@@ -535,7 +587,7 @@ export default function HotelCalendarSection({
                   value={noOfCwb}
                   onChange={(e) => setNoOfCwb(e.target.value)}
                   placeholder="e.g. 0"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
                 />
               </div>
 
@@ -548,7 +600,7 @@ export default function HotelCalendarSection({
                   value={noOfRooms}
                   onChange={(e) => setNoOfRooms(e.target.value)}
                   placeholder="e.g. 01 Room"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                  className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
                 />
               </div>
             </div>
@@ -562,7 +614,7 @@ export default function HotelCalendarSection({
                 value={roomType}
                 onChange={(e) => setRoomType(e.target.value)}
                 placeholder="e.g. Deluxe Double Room"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
@@ -575,7 +627,7 @@ export default function HotelCalendarSection({
                 value={mealPlan}
                 onChange={(e) => setMealPlan(e.target.value)}
                 placeholder="e.g. Breakfast"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
+                className="h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-[#2474E5] focus:outline-none"
               />
             </div>
 
@@ -583,13 +635,13 @@ export default function HotelCalendarSection({
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="h-[34px] rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                className="h-[34px] rounded-lg bg-[#2474E5] px-4 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 {editingHotelId ? 'Update Hotel' : 'Save Hotel'}
               </button>
@@ -1123,6 +1175,57 @@ export default function HotelCalendarSection({
             )}
           </div>
         </>
+      )}
+
+      {pendingVoucherPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#2474E5]">
+                  <FileText className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Hotel Saved</h3>
+                  <p className="text-xs text-slate-500">
+                    {pendingVoucherPrompt.passenger_name} • {pendingVoucherPrompt.hotel_name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingVoucherPrompt(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-slate-600">
+              Do you want to download the Hotel Voucher now?
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingVoucherPrompt(null)}
+                className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Not Now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingVoucherPrompt
+                  setPendingVoucherPrompt(null)
+                  handlePrintVoucher(target)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download Voucher</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
