@@ -2273,17 +2273,25 @@ def _get_daily_flight_slot(now_dt: Optional[datetime] = None) -> str:
 async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
     import time
 
+    oag_keys = [
+        k
+        for k in (
+            os.getenv("OAG_FLIGHT_INFO_PRIMARY_KEY", "").strip(),
+            os.getenv("OAG_FLIGHT_INFO_SECONDARY_KEY", "").strip(),
+        )
+        if k
+    ]
     serpapi_key = os.getenv("SERPAPI_API_KEY", "").strip()
     api_key = os.getenv("AVIATIONSTACK_API_KEY", "").strip()
     airlabs_key = os.getenv("AIRLABS_API_KEY", "").strip()
-    is_configured = bool(serpapi_key or api_key or airlabs_key)
+    is_configured = bool(oag_keys or serpapi_key or api_key or airlabs_key)
     results: List[Dict[str, Any]] = []
     serpapi_exhausted = False
     now_ts = time.time()
     slot_tag = _get_daily_flight_slot()
 
     today_iso = datetime.now().date().isoformat()
-    ssl_ctx = ssl.create_default_context()
+    ssl_ctx = _get_ssl_context()
     async with httpx.AsyncClient(timeout=15.0, verify=ssl_ctx) as client:
         for item in payload.flights:
             flt_clean = item.flight_number.replace(" ", "").upper()
@@ -2333,10 +2341,113 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                     "configured": False,
                     "changed": False,
                     "status": "manual_check",
-                    "message": "Set SERPAPI_API_KEY or AVIATIONSTACK_API_KEY in backend/.env for automatic Google sync, or use Compare Google Time.",
+                    "message": "Set OAG_FLIGHT_INFO_PRIMARY_KEY, SERPAPI_API_KEY, or AVIATIONSTACK_API_KEY in backend/.env.",
                     "google_url": google_url,
                 })
                 continue
+
+            if oag_keys:
+                m_flt = re.match(r"^([A-Z0-9]{2})(\d+)$", flt_clean)
+                if m_flt:
+                    carrier_code, flight_num = m_flt.group(1), str(int(m_flt.group(2)))
+                    oag_data = None
+                    for oag_key in oag_keys:
+                        try:
+                            oag_resp = await client.get(
+                                "https://api.oag.com/flight-instances/",
+                                params={
+                                    "CarrierCode": carrier_code,
+                                    "CodeType": "IATA",
+                                    "FlightNumber": flight_num,
+                                    "DepartureDateTime": target_iso or today_iso,
+                                    "version": "v2",
+                                },
+                                headers={"Subscription-Key": oag_key},
+                            )
+                            if oag_resp.status_code == 200:
+                                oag_data = oag_resp.json() or {}
+                                break
+                            if oag_resp.status_code in (401, 403, 429):
+                                continue
+                        except Exception as oag_err:
+                            logger.warning("OAG Flight Info error for %s: %s", flt_clean, oag_err)
+                            break
+
+                    instances = (oag_data or {}).get("data") or []
+                    if instances:
+                        matched = instances[0]
+                        from_up = (item.travel_from or "").strip().upper()
+                        to_up = (item.travel_to or "").strip().upper()
+                        for inst in instances:
+                            dep_iata = str(((inst.get("departure") or {}).get("airport") or {}).get("iata") or "").upper()
+                            arr_iata = str(((inst.get("arrival") or {}).get("airport") or {}).get("iata") or "").upper()
+                            if (not from_up or dep_iata == from_up) and (not to_up or arr_iata == to_up):
+                                matched = inst
+                                break
+
+                        dep_obj = matched.get("departure") or {}
+                        arr_obj = matched.get("arrival") or {}
+                        dep_date_iso = str((dep_obj.get("date") or {}).get("local") or target_iso or "")
+                        live_date = item.travel_date
+                        if len(dep_date_iso) == 10 and "-" in dep_date_iso:
+                            y, m, d = dep_date_iso.split("-")
+                            live_date = f"{d}/{m}/{y}"
+                        live_dep_time = str((dep_obj.get("time") or {}).get("local") or "")[:5]
+                        live_arr_time = str((arr_obj.get("time") or {}).get("local") or "")[:5]
+
+                        dep_diff_mins = (
+                            _time_diff_minutes(item.departure_time, live_dep_time)
+                            if (item.departure_time and live_dep_time)
+                            else None
+                        )
+                        dep_diff = (
+                            _time_diff_label(item.departure_time, live_dep_time)
+                            if (item.departure_time and live_dep_time)
+                            else ""
+                        )
+                        arr_diff_mins = (
+                            _time_diff_minutes(item.arrival_time, live_arr_time)
+                            if (item.arrival_time and live_arr_time)
+                            else None
+                        )
+                        arr_diff = (
+                            _time_diff_label(item.arrival_time, live_arr_time)
+                            if (item.arrival_time and live_arr_time)
+                            else ""
+                        )
+
+                        changes = []
+                        if dep_diff_mins is not None and abs(dep_diff_mins) > 0:
+                            changes.append(
+                                f"Departure changed: {item.departure_time} → {live_dep_time}"
+                                + (f" ({dep_diff})" if dep_diff else "")
+                            )
+                        if arr_diff_mins is not None and abs(arr_diff_mins) > 0:
+                            changes.append(
+                                f"Arrival changed: {item.arrival_time} → {live_arr_time}"
+                                + (f" ({arr_diff})" if arr_diff else "")
+                            )
+
+                        res_obj = {
+                            "id": item.id,
+                            "flight_number": item.flight_number,
+                            "pnr": item.pnr,
+                            "travel_from": item.travel_from,
+                            "travel_to": item.travel_to,
+                            "configured": True,
+                            "source": "oag",
+                            "exact_date_match": True,
+                            "changed": len(changes) > 0,
+                            "status": "changed" if changes else str(matched.get("flightType") or "scheduled").lower(),
+                            "live_date": live_date,
+                            "live_departure_time": live_dep_time,
+                            "live_arrival_time": live_arr_time,
+                            "message": " • ".join(changes) if changes else "On time (matches OAG schedule).",
+                            "google_url": google_url,
+                        }
+                        _LIVE_FLIGHT_CACHE[cache_key] = {"ts": now_ts, "result": res_obj}
+                        results.append(res_obj)
+                        continue
 
             if serpapi_key and not serpapi_exhausted:
                 try:
