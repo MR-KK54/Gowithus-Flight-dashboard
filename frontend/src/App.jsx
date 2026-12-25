@@ -573,6 +573,7 @@ function PassportDashboard({
     })
   )
   const [leaveRequests, setLeaveRequests] = useState([])
+  const [siteActiveRecords, setSiteActiveRecords] = useState([])
   const [activityLogs, setActivityLogs] = useState([])
   const recordActivityLog = useCallback(
     (category, action, details = '') => {
@@ -603,9 +604,68 @@ function PassportDashboard({
       // ignore load error
     }
   }, [])
+  const loadSiteActiveRecords = useCallback(async () => {
+    try {
+      const saved = await fetchAppSetting('site_active_times')
+      if (Array.isArray(saved)) setSiteActiveRecords(saved)
+    } catch {
+      // ignore load error
+    }
+  }, [])
   useEffect(() => {
     loadActivityLogs()
-  }, [loadActivityLogs])
+    loadSiteActiveRecords()
+  }, [loadActivityLogs, loadSiteActiveRecords])
+
+  useEffect(() => {
+    const cleanEm = String(normalizedUserEmail || userEmail || '').trim().toLowerCase()
+    if (!cleanEm) return undefined
+    const nameStr = displayUserName || userName || cleanEm
+
+    const recordHeartbeat = async (addMinutes = 0) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && addMinutes > 0) {
+        return
+      }
+      const nowIso = new Date().toISOString()
+      const todayKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`
+      const recId = `${cleanEm}__${todayKey}`
+      try {
+        const remote = await fetchAppSetting('site_active_times').catch(() => null)
+        const baseList = Array.isArray(remote) ? remote : siteActiveRecords
+        const existing = baseList.find((r) => r.id === recId)
+        const updated = existing
+          ? {
+              ...existing,
+              user_name: nameStr,
+              last_active: nowIso,
+              active_minutes: Math.max(0, Number(existing.active_minutes || 0) + addMinutes),
+            }
+          : {
+              id: recId,
+              date: todayKey,
+              user_email: cleanEm,
+              user_name: nameStr,
+              in_time: nowIso,
+              last_active: nowIso,
+              active_minutes: Math.max(1, addMinutes),
+            }
+        const nextList = [updated, ...baseList.filter((r) => r.id !== recId)].slice(0, 500)
+        setSiteActiveRecords(nextList)
+        await upsertAppSetting('site_active_times', nextList).catch(() => {})
+      } catch {
+        // ignore heartbeat error
+      }
+    }
+
+    recordHeartbeat(0)
+    const timer = window.setInterval(() => {
+      recordHeartbeat(1)
+    }, 60000)
+
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [normalizedUserEmail, userEmail, displayUserName, userName])
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
   const parsePermissionTimeWindow = (raw) => {
     const upper = String(raw || '').toUpperCase().trim()
@@ -853,6 +913,7 @@ function PassportDashboard({
           .catch(() => {}),
         loadLeaveRequests(),
         loadActivityLogs(),
+        loadSiteActiveRecords(),
       ])
     } finally {
       isSyncingWorkspaceRef.current = false
@@ -4044,6 +4105,7 @@ function PassportDashboard({
               records={confirmedRecords}
               onViewHotel={() => setActiveTab('hotel')}
               leaveRequests={leaveRequests}
+              siteActiveRecords={siteActiveRecords}
               isSuperAdmin={isSuperAdmin}
               currentUserEmail={normalizedUserEmail || userEmail}
               teamUsers={teamUsers}
