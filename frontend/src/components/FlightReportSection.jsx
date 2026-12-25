@@ -290,10 +290,22 @@ export default function FlightReportSection({
   ])
 
   const attendanceUserSummaries = useMemo(() => {
+    const cleanEm = String(currentUserEmail || '').trim().toLowerCase()
     const byUser = new Map()
-    for (const r of filteredAttendance) {
+    for (const r of leaveRequests || []) {
       if (r.status === 'rejected') continue
-      const em = String(r.user_email || '').trim().toLowerCase() || 'unknown'
+      const rowEmail = String(r.user_email || '').trim().toLowerCase()
+      if (!isSuperAdmin && rowEmail !== cleanEm) continue
+      if (isSuperAdmin && attendanceUserFilter !== 'ALL' && rowEmail !== attendanceUserFilter) {
+        continue
+      }
+      if (attendanceYearFilter !== 'ALL' && String(r.date || '').slice(0, 4) !== attendanceYearFilter) {
+        continue
+      }
+      if (attendanceMonthFilter !== 'ALL' && String(r.date || '').slice(5, 7) !== attendanceMonthFilter) {
+        continue
+      }
+      const em = rowEmail || 'unknown'
       const cur = byUser.get(em) || {
         email: em,
         name: r.user_name || r.user_email || 'Staff',
@@ -313,7 +325,14 @@ export default function FlightReportSection({
       byUser.set(em, cur)
     }
     return Array.from(byUser.values()).sort((a, b) => a.name.localeCompare(b.name))
-  }, [filteredAttendance])
+  }, [
+    leaveRequests,
+    isSuperAdmin,
+    currentUserEmail,
+    attendanceUserFilter,
+    attendanceMonthFilter,
+    attendanceYearFilter,
+  ])
 
   const filteredVisas = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -880,7 +899,111 @@ export default function FlightReportSection({
         )}
 
         {reportCategory === 'attendance' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* Separate Section: User Month & Year Summary */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                    User Month &amp; Year Record
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Filter attendance summary by user, month, and year
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isSuperAdmin && (
+                    <select
+                      value={attendanceUserFilter}
+                      onChange={(e) => setAttendanceUserFilter(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+                    >
+                      <option value="ALL">All Users</option>
+                      {attendanceFilterOptions.users.map((u) => (
+                        <option key={u.email} value={u.email}>
+                          {u.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    value={attendanceMonthFilter}
+                    onChange={(e) => setAttendanceMonthFilter(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+                  >
+                    <option value="ALL">All Months</option>
+                    {[
+                      ['01', 'January'],
+                      ['02', 'February'],
+                      ['03', 'March'],
+                      ['04', 'April'],
+                      ['05', 'May'],
+                      ['06', 'June'],
+                      ['07', 'July'],
+                      ['08', 'August'],
+                      ['09', 'September'],
+                      ['10', 'October'],
+                      ['11', 'November'],
+                      ['12', 'December'],
+                    ].map(([val, label]) => (
+                      <option key={val} value={val}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={attendanceYearFilter}
+                    onChange={(e) => setAttendanceYearFilter(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+                  >
+                    <option value="ALL">All Years</option>
+                    {attendanceFilterOptions.years.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {attendanceUserSummaries.length === 0 ? (
+                <p className="pt-3 text-xs text-slate-400">
+                  No leave or permission records for the selected user, month, and year.
+                </p>
+              ) : (
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {attendanceUserSummaries.map((sum) => (
+                    <div
+                      key={sum.email}
+                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-2xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-slate-900">{sum.name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {attendanceMonthFilter === 'ALL' ? 'All Months' : `Month ${attendanceMonthFilter}`} •{' '}
+                          {attendanceYearFilter === 'ALL' ? 'All Years' : attendanceYearFilter}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 text-[11px] font-semibold">
+                        <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[#1D63C8]">
+                          {sum.leaves} Leave{sum.leaves === 1 ? '' : 's'}
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">
+                          {sum.permissionHours}h Perm
+                        </span>
+                        {(sum.lopCount > 0 || sum.halfDayCount > 0) && (
+                          <span className="rounded-md bg-red-50 px-2 py-0.5 text-red-700">
+                            {sum.lopCount} LOP / {sum.halfDayCount} Half
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Attendance Status Filter Pills */}
             <div className="flex flex-wrap items-center gap-2">
               {['ALL', 'pending', 'approved', 'rejected'].map((st) => (
                 <button
@@ -896,89 +1019,7 @@ export default function FlightReportSection({
                   {st === 'ALL' ? 'All Records' : st}
                 </button>
               ))}
-              {isSuperAdmin && (
-                <select
-                  value={attendanceUserFilter}
-                  onChange={(e) => setAttendanceUserFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
-                >
-                  <option value="ALL">All Users</option>
-                  {attendanceFilterOptions.users.map((u) => (
-                    <option key={u.email} value={u.email}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <select
-                value={attendanceMonthFilter}
-                onChange={(e) => setAttendanceMonthFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
-              >
-                <option value="ALL">All Months</option>
-                {[
-                  ['01', 'January'],
-                  ['02', 'February'],
-                  ['03', 'March'],
-                  ['04', 'April'],
-                  ['05', 'May'],
-                  ['06', 'June'],
-                  ['07', 'July'],
-                  ['08', 'August'],
-                  ['09', 'September'],
-                  ['10', 'October'],
-                  ['11', 'November'],
-                  ['12', 'December'],
-                ].map(([val, label]) => (
-                  <option key={val} value={val}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={attendanceYearFilter}
-                onChange={(e) => setAttendanceYearFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
-              >
-                <option value="ALL">All Years</option>
-                {attendanceFilterOptions.years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
             </div>
-            {isSuperAdmin && attendanceUserSummaries.length > 0 && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {attendanceUserSummaries.map((sum) => (
-                  <div
-                    key={sum.email}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-slate-900">{sum.name}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {attendanceMonthFilter === 'ALL' ? 'All Months' : `Month ${attendanceMonthFilter}`} •{' '}
-                        {attendanceYearFilter === 'ALL' ? 'All Years' : attendanceYearFilter}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 text-[11px] font-semibold">
-                      <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[#1D63C8]">
-                        {sum.leaves} Leave{sum.leaves === 1 ? '' : 's'}
-                      </span>
-                      <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-slate-700">
-                        {sum.permissionHours}h Perm
-                      </span>
-                      {(sum.lopCount > 0 || sum.halfDayCount > 0) && (
-                        <span className="rounded-md bg-red-50 px-2 py-0.5 text-red-700">
-                          {sum.lopCount} LOP / {sum.halfDayCount} Half
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
             {filteredAttendance.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
                 No attendance / leave records found.
