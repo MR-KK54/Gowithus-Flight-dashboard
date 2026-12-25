@@ -587,7 +587,9 @@ function PassportDashboard({
       }
       setActivityLogs((prev) => {
         const next = [entry, ...prev].slice(0, 300)
-        upsertAppSetting('activity_logs', next).catch(() => {})
+        upsertAppSetting('activity_logs', next)
+          .then(() => broadcastWorkspaceUpdate('activity_logs'))
+          .catch(() => {})
         return next
       })
     },
@@ -1099,6 +1101,17 @@ function PassportDashboard({
       return next
     })
     setFlightAlerts((prev) => prev.filter((a) => a.key !== alertKey))
+    const [evId, msgText] = String(alertKey).split(/:(.+)/)
+    const cleanId = String(evId || '').replace(/-return$/, '')
+    const matchedEv = (travelEvents || []).find((e) => e.id === cleanId || e.id === evId)
+    const paxLabel = matchedEv
+      ? `${matchedEv.passenger_name || 'Passenger'}${matchedEv.flight_number ? ` (${matchedEv.flight_number})` : ''}`
+      : evId
+    recordActivityLog(
+      'Air Ticket',
+      'Acknowledged Time Change',
+      `${paxLabel}${msgText ? ` — ${msgText}` : ''}${byName ? ` (Ack by ${byName})` : ''}`
+    )
     showToast(byName ? `Flight delay acknowledged by ${byName}.` : 'Flight delay acknowledged.')
   }
   const [boardingStages, setBoardingStages] = useState(() =>
@@ -3990,7 +4003,13 @@ function PassportDashboard({
                     .catch(() => {})
                   return next
                 })
-                recordActivityLog('Boarding Pass', 'Updated Stage', `${legKey} → ${newStage}`)
+                const cleanEvId = String(legKey).replace(/-(outbound|return)$/, '')
+                const legType = String(legKey).endsWith('-return') ? 'Return' : 'Outbound'
+                const matchedEv = (travelEvents || []).find((e) => e.id === cleanEvId)
+                const paxDesc = matchedEv
+                  ? `${matchedEv.passenger_name || 'Passenger'}${matchedEv.flight_number ? ` (${matchedEv.flight_number})` : ''} • ${legType}`
+                  : legKey
+                recordActivityLog('Boarding Pass', 'Status Changed', `${paxDesc} → ${newStage}`)
               }}
               onBack={() => setActiveTab('dashboard')}
             />
@@ -4053,6 +4072,15 @@ function PassportDashboard({
                     console.error('Failed to save visa record to Supabase:', err)
                     showToast('Saved locally, but failed to sync visa to Supabase.', 'error')
                   })
+                }
+                if (!prevStatus || prevStatus !== v.status) {
+                  const custLabel = v.customer_name || v.passenger_name || 'Customer'
+                  const countryLabel = v.country ? ` (${v.country})` : ''
+                  recordActivityLog(
+                    'Visa',
+                    prevStatus ? 'Status Changed' : 'Created Visa',
+                    `${custLabel}${countryLabel}: ${prevStatus ? `${prevStatus} → ` : ''}${v.status || 'In Review'}`
+                  )
                 }
                 const hasAnyEmail = Boolean(
                   v.customer_email ||

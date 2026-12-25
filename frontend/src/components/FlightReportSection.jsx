@@ -870,29 +870,43 @@ export default function FlightReportSection({
                 <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
                     <tr>
-                      <th className="px-3.5 py-2.5">Timestamp</th>
-                      <th className="px-3.5 py-2.5">User</th>
-                      <th className="px-3.5 py-2.5">Category</th>
-                      <th className="px-3.5 py-2.5">Action</th>
+                      <th className="px-3.5 py-2.5">Date &amp; Time</th>
+                      <th className="px-3.5 py-2.5">Username</th>
+                      <th className="px-3.5 py-2.5">Module</th>
+                      <th className="px-3.5 py-2.5">Status Change</th>
                       <th className="px-3.5 py-2.5">Details</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {adminLogs.map((log) => (
                       <tr key={log.id} className="hover:bg-slate-50/70">
-                        <td className="whitespace-nowrap px-3.5 py-2.5 text-slate-500">
-                          {log.timestamp
-                            ? new Date(log.timestamp).toLocaleString('en-IN', {
-                                day: '2-digit',
-                                month: '2-digit',
-                                year: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })
-                            : '—'}
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-slate-600">
+                          {log.timestamp ? (
+                            <div className="flex flex-col leading-tight">
+                              <span className="font-semibold text-slate-800">
+                                {new Date(log.timestamp).toLocaleDateString('en-IN', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                })}
+                              </span>
+                              <span className="text-[11px] text-slate-500">
+                                {new Date(log.timestamp).toLocaleTimeString('en-IN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  hour12: true,
+                                })}
+                              </span>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
                         </td>
-                        <td className="px-3.5 py-2.5 font-semibold text-slate-900">
-                          {log.actor}
+                        <td className="px-3.5 py-2.5">
+                          <div className="font-semibold text-slate-900">{log.actor}</div>
+                          {log.actor_email && (
+                            <div className="text-[10px] text-slate-400">{log.actor_email}</div>
+                          )}
                         </td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
