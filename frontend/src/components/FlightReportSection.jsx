@@ -32,6 +32,8 @@ export default function FlightReportSection({
   const [filterMode, setFilterMode] = useState('ALL')
   const [visaFilter, setVisaFilter] = useState('ALL')
   const [attendanceFilter, setAttendanceFilter] = useState('ALL')
+  const [logUserFilter, setLogUserFilter] = useState('ALL')
+  const [logModuleFilter, setLogModuleFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('date_desc')
 
@@ -284,15 +286,35 @@ export default function FlightReportSection({
       .filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx)
       .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
 
-    if (!q) return combined
-    return combined.filter((l) =>
-      [l.actor, l.category, l.action, l.details, l.timestamp]
+    const filteredBySelect = combined.filter((l) => {
+      if (logUserFilter !== 'ALL' && (l.actor || '') !== logUserFilter) return false
+      if (logModuleFilter !== 'ALL' && (l.category || '') !== logModuleFilter) return false
+      return true
+    })
+
+    if (!q) return filteredBySelect
+    return filteredBySelect.filter((l) =>
+      [l.actor, l.actor_email, l.category, l.action, l.details, l.timestamp]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
         .includes(q)
     )
-  }, [isSuperAdmin, activityLogs, leaveRequests, teamUsers, searchQuery])
+  }, [isSuperAdmin, activityLogs, leaveRequests, teamUsers, searchQuery, logUserFilter, logModuleFilter])
+
+  const logFilterOptions = useMemo(() => {
+    const users = Array.from(
+      new Set((activityLogs || []).map((l) => l.actor).filter(Boolean))
+    ).sort()
+    const modules = Array.from(
+      new Set([
+        ...(activityLogs || []).map((l) => l.category).filter(Boolean),
+        'Attendance',
+        'Account',
+      ])
+    ).sort()
+    return { users, modules }
+  }, [activityLogs])
 
   const handleOpenNewWindow = () => {
     const win = window.open('', '_blank', 'width=1100,height=750')
@@ -861,6 +883,35 @@ export default function FlightReportSection({
 
         {reportCategory === 'logs' && isSuperAdmin && (
           <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={logUserFilter}
+                onChange={(e) => setLogUserFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+              >
+                <option value="ALL">All Users</option>
+                {logFilterOptions.users.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={logModuleFilter}
+                onChange={(e) => setLogModuleFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+              >
+                <option value="ALL">All Modules</option>
+                {logFilterOptions.modules.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] text-slate-500">
+                Showing {adminLogs.length} status update{adminLogs.length === 1 ? '' : 's'}
+              </span>
+            </div>
             {adminLogs.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
                 No activity logs recorded yet.

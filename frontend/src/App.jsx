@@ -2302,6 +2302,11 @@ function PassportDashboard({
                 setDismissedNotifIds((prev) =>
                   prev.includes(notifId) ? prev : [...prev, notifId]
                 )
+                recordActivityLog(
+                  'Account',
+                  'Approved User',
+                  `${saved.full_name || saved.email} (${saved.email})`
+                )
                 showToast(`Approved ${saved.full_name || saved.email}.`)
               } catch (err) {
                 showToast(err?.message || 'Failed to approve user.', 'error')
@@ -2313,6 +2318,11 @@ function PassportDashboard({
                 setTeamUsers((prev) => prev.filter((row) => row.email !== u.email))
                 setDismissedNotifIds((prev) =>
                   prev.includes(notifId) ? prev : [...prev, notifId]
+                )
+                recordActivityLog(
+                  'Account',
+                  'Rejected User',
+                  `${u.full_name || u.email} (${u.email})`
                 )
                 showToast(`Rejected registration for ${u.full_name || u.email}.`)
               } catch (err) {
@@ -2355,6 +2365,11 @@ function PassportDashboard({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ type: 'leave_updated' }),
               }).catch(() => {})
+              recordActivityLog(
+                'Attendance',
+                'Approved Request',
+                `${req.user_name || req.user_email} • ${req.type} (${req.date})`
+              )
               showToast(`Approved ${req.type} for ${req.user_name || req.user_email}.`)
             },
             onDecline: async () => {
@@ -2368,6 +2383,11 @@ function PassportDashboard({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ type: 'leave_updated' }),
               }).catch(() => {})
+              recordActivityLog(
+                'Attendance',
+                'Rejected Request',
+                `${req.user_name || req.user_email} • ${req.type} (${req.date})`
+              )
               showToast(`Rejected ${req.type} for ${req.user_name || req.user_email}.`)
             },
           })
@@ -4177,6 +4197,11 @@ function PassportDashboard({
                     showToast('Updated locally, but failed to sync travel event to Supabase.', 'error')
                   })
                 }
+                recordActivityLog(
+                  'Air Ticket',
+                  'Updated Ticket',
+                  `${updatedEv.passenger_name || 'Passenger'}${updatedEv.flight_number ? ` (${updatedEv.flight_number})` : ''}${updatedEv.travel_date ? ` • ${updatedEv.travel_date}` : ''}`
+                )
                 showToast('Travel schedule updated.')
               }}
               onDeleteEvent={
@@ -4196,6 +4221,11 @@ function PassportDashboard({
                               console.error('Failed to delete travel event from Supabase:', err)
                             })
                           }
+                          recordActivityLog(
+                            'Air Ticket',
+                            'Deleted Ticket',
+                            `${target?.passenger_name || 'Passenger'}${target?.flight_number ? ` (${target.flight_number})` : ''}`
+                          )
                           showToast('Travel schedule deleted.')
                         }
                       )
@@ -4216,13 +4246,18 @@ function PassportDashboard({
               onAddTour={(t) => {
                 setTourEvents((prev) => [...prev, t])
                 upsertTourEvent(t).catch(() => {})
+                recordActivityLog(
+                  'Tour Calendar',
+                  'Added Tour',
+                  `${t.passenger_name || 'Passenger'}${t.destination ? ` • ${t.destination}` : ''}${t.travel_date ? ` (${t.travel_date})` : ''}`
+                )
                 showToast('Tour schedule added.')
               }}
               onDeleteTour={
                 isSuperAdmin
                   ? (id) => {
                       const target = tourEvents.find((t) => t.id === id)
-                      requestDeleteConfirm(
+                      requestDeleteConfirmation(
                         'Delete Tour Schedule',
                         `Are you sure you want to delete the tour schedule for "${
                           target?.passenger_name || 'this passenger'
@@ -4230,6 +4265,11 @@ function PassportDashboard({
                         () => {
                           setTourEvents((prev) => prev.filter((t) => t.id !== id))
                           deleteTourEvent(id).catch(() => {})
+                          recordActivityLog(
+                            'Tour Calendar',
+                            'Deleted Tour',
+                            `${target?.passenger_name || 'Passenger'}${target?.destination ? ` • ${target.destination}` : ''}`
+                          )
                           showToast('Tour schedule deleted.')
                         }
                       )
@@ -4268,6 +4308,11 @@ function PassportDashboard({
                 }
                 setHotelEvents((prev) => [...prev, h])
                 upsertHotelEvent(h).catch(() => {})
+                recordActivityLog(
+                  'Hotel',
+                  'Added Hotel',
+                  `${h.passenger_name || 'Guest'} • ${h.hotel_name || 'Hotel'}${h.check_in_date ? ` (${h.check_in_date})` : ''}`
+                )
                 showToast('Hotel booking added.')
               }}
               onUpdateHotel={(updated) => {
@@ -4277,6 +4322,11 @@ function PassportDashboard({
                   upsertHotelEvent(merged).catch(() => {})
                   return next
                 })
+                recordActivityLog(
+                  'Hotel',
+                  'Updated Hotel',
+                  `${updated.passenger_name || 'Guest'} • ${updated.hotel_name || 'Hotel'}${updated.check_in_date ? ` (${updated.check_in_date})` : ''}`
+                )
                 showToast('Hotel booking updated.')
               }}
               onDeleteHotel={
@@ -4291,6 +4341,11 @@ function PassportDashboard({
                         () => {
                           setHotelEvents((prev) => prev.filter((h) => h.id !== id))
                           deleteHotelEvent(id).catch(() => {})
+                          recordActivityLog(
+                            'Hotel',
+                            'Deleted Hotel',
+                            `${target?.passenger_name || 'Guest'} • ${target?.hotel_name || 'Hotel'}`
+                          )
                           showToast('Hotel booking deleted.')
                         }
                       )
@@ -4320,6 +4375,11 @@ function PassportDashboard({
                     showToast('Saved locally, but failed to sync travel event to Supabase.', 'error')
                   })
                 }
+                recordActivityLog(
+                  'Air Ticket',
+                  'Added Ticket',
+                  `${ev.passenger_name || 'Passenger'}${ev.flight_number ? ` (${ev.flight_number})` : ''}${ev.travel_date ? ` • ${ev.travel_date}` : ''}`
+                )
                 showToast('Travel schedule added.')
               }}
               onUpdateEvent={(updatedEv) => {
@@ -4332,6 +4392,11 @@ function PassportDashboard({
                     showToast('Updated locally, but failed to sync travel event to Supabase.', 'error')
                   })
                 }
+                recordActivityLog(
+                  'Air Ticket',
+                  'Updated Ticket',
+                  `${updatedEv.passenger_name || 'Passenger'}${updatedEv.flight_number ? ` (${updatedEv.flight_number})` : ''}${updatedEv.travel_date ? ` • ${updatedEv.travel_date}` : ''}`
+                )
                 showToast('Travel schedule updated.')
               }}
               onDeleteEvent={
@@ -4351,6 +4416,11 @@ function PassportDashboard({
                               console.error('Failed to delete travel event from Supabase:', err)
                             })
                           }
+                          recordActivityLog(
+                            'Air Ticket',
+                            'Deleted Ticket',
+                            `${target?.passenger_name || 'Passenger'}${target?.flight_number ? ` (${target.flight_number})` : ''}`
+                          )
                           showToast('Travel schedule deleted.')
                         }
                       )
@@ -4916,6 +4986,11 @@ function PassportDashboard({
                               showToast('Deleted locally, but failed to delete from Supabase.', 'error')
                             })
                           }
+                          recordActivityLog(
+                            'Customers',
+                            'Deleted Customer',
+                            `${label}${target?.passport_number ? ` (${target.passport_number})` : ''}`
+                          )
                           showToast('Customer record deleted.')
                         }
                       )
