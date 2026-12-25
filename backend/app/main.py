@@ -2259,14 +2259,14 @@ _LIVE_FLIGHT_CACHE_TTL = 43200  # 12 hours (scoped by daily slot: 10 AM, 2 PM, 7
 def _get_daily_flight_slot(now_dt: Optional[datetime] = None) -> str:
     dt = now_dt or datetime.now()
     hr = dt.hour
-    if hr >= 19:
-        return f"{dt.date().isoformat()}_19"
+    if hr >= 18:
+        return f"{dt.date().isoformat()}_18"
     if hr >= 14:
         return f"{dt.date().isoformat()}_14"
     if hr >= 10:
         return f"{dt.date().isoformat()}_10"
     prev_day = (dt.date() - timedelta(days=1)).isoformat()
-    return f"{prev_day}_19"
+    return f"{prev_day}_18"
 
 
 @app.post("/api/flights/check-live", dependencies=[Depends(require_authenticated_user)])

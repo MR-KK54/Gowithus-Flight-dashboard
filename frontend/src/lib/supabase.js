@@ -1197,8 +1197,8 @@ export async function fetchAppSetting(key) {
 }
 
 export function scheduleDailyFlightSlotChecks(callback) {
-  // Run once on mount (served from backend's slot cache) and then only at 10:00 AM, 2:00 PM (14:00), and 7:00 PM (19:00)
-  const SLOTS = [10, 14, 19]
+  // Run once on mount (served from backend's slot cache) and then only at 10:00 AM, 2:00 PM (14:00), and 6:00 PM (18:00)
+  const SLOTS = [10, 14, 18]
   callback()
   let timerId = null
   const scheduleNext = () => {
