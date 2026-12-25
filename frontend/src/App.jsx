@@ -1300,14 +1300,17 @@ function PassportDashboard({
   useEffect(() => {
     const todayStart = new Date()
     todayStart.setHours(0, 0, 0, 0)
-    const isPresentOrFuture = (dateStr) => {
+    const sevenDaysOut = new Date(todayStart)
+    sevenDaysOut.setDate(sevenDaysOut.getDate() + 7)
+    sevenDaysOut.setHours(23, 59, 59, 999)
+    const isWithin7Days = (dateStr) => {
       const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((dateStr || '').trim())
-      if (!m) return true
+      if (!m) return false
       const dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
-      return dt >= todayStart
+      return dt >= todayStart && dt <= sevenDaysOut
     }
     const withFlights = (travelEvents || []).filter(
-      (ev) => (ev.flight_number || '').trim() && isPresentOrFuture(ev.travel_date)
+      (ev) => (ev.flight_number || '').trim() && isWithin7Days(ev.travel_date)
     )
     if (withFlights.length === 0) return undefined
 

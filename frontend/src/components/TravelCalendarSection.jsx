@@ -172,10 +172,13 @@ export default function TravelCalendarSection({
   const handleCheckLiveFlights = useCallback(async (targetEvents) => {
     const todayStart = new Date()
     todayStart.setHours(0, 0, 0, 0)
+    const sevenDaysOut = new Date(todayStart)
+    sevenDaysOut.setDate(sevenDaysOut.getDate() + 7)
+    sevenDaysOut.setHours(23, 59, 59, 999)
     const flightsToCheck = []
     for (const ev of targetEvents || []) {
       const depDate = parseDdmmyyyy(ev.travel_date)
-      if ((ev.flight_number || '').trim() && (!depDate || depDate >= todayStart)) {
+      if ((ev.flight_number || '').trim() && depDate && depDate >= todayStart && depDate <= sevenDaysOut) {
         flightsToCheck.push({
           id: ev.id,
           flight_number: ev.flight_number || '',
@@ -188,7 +191,7 @@ export default function TravelCalendarSection({
       }
       const retFn = (ev.return_flight_number || '').trim()
       const retDate = parseDdmmyyyy(ev.return_date || ev.travel_date)
-      if ((retFn || ev.return_date) && (!retDate || retDate >= todayStart)) {
+      if ((retFn || ev.return_date) && retDate && retDate >= todayStart && retDate <= sevenDaysOut) {
         flightsToCheck.push({
           id: `${ev.id}-return`,
           flight_number: retFn || ev.flight_number || '',
