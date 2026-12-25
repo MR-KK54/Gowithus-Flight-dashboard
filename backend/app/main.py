@@ -2253,7 +2253,18 @@ def _time_diff_label(saved_hhmm: str, live_hhmm: str) -> str:
 
 
 _LIVE_FLIGHT_CACHE: Dict[str, Dict[str, Any]] = {}
-_LIVE_FLIGHT_CACHE_TTL = 43200  # 12 hours (scoped by daily slot: 10 AM, 2 PM, 7 PM)
+_LIVE_FLIGHT_CACHE_TTL = 43200  # 12 hours (scoped by daily slot: 10 AM, 2 PM, 6 PM)
+_FLIGHT_PROVIDER_COOLDOWN: Dict[str, float] = {}
+_FLIGHT_PROVIDER_COOLDOWN_TTL = 3600  # 1 hour cooldown when a provider hits credit/rate limit
+
+
+def _is_provider_available(provider: str, now_ts: float) -> bool:
+    until_ts = _FLIGHT_PROVIDER_COOLDOWN.get(provider, 0.0)
+    return now_ts >= until_ts
+
+
+def _mark_provider_exhausted(provider: str, now_ts: float) -> None:
+    _FLIGHT_PROVIDER_COOLDOWN[provider] = now_ts + _FLIGHT_PROVIDER_COOLDOWN_TTL
 
 
 def _get_daily_flight_slot(now_dt: Optional[datetime] = None) -> str:
@@ -2286,8 +2297,10 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
     airlabs_key = os.getenv("AIRLABS_API_KEY", "").strip()
     is_configured = bool(oag_keys or serpapi_key or api_key or airlabs_key)
     results: List[Dict[str, Any]] = []
-    serpapi_exhausted = False
     now_ts = time.time()
+    oag_exhausted = not _is_provider_available("oag", now_ts)
+    serpapi_exhausted = not _is_provider_available("serpapi", now_ts)
+    aviationstack_exhausted = not _is_provider_available("aviationstack", now_ts)
     slot_tag = _get_daily_flight_slot()
 
     today_iso = datetime.now().date().isoformat()
@@ -2346,11 +2359,12 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                 })
                 continue
 
-            if oag_keys:
+            if oag_keys and not oag_exhausted:
                 m_flt = re.match(r"^([A-Z0-9]{2})(\d+)$", flt_clean)
                 if m_flt:
-                    carrier_code, flight_num = m_flt.group(1), str(int(m_flt.group(2)))
+                    carrier_code, flight_num = m_flt.group(1), str(int(m_flt.group2_val)) if False else str(int(m_flt.group(2)))
                     oag_data = None
+                    oag_limit_hit = False
                     for oag_key in oag_keys:
                         try:
                             oag_resp = await client.get(
@@ -2366,12 +2380,17 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             )
                             if oag_resp.status_code == 200:
                                 oag_data = oag_resp.json() or {}
+                                oag_limit_hit = False
                                 break
                             if oag_resp.status_code in (401, 403, 429):
+                                oag_limit_hit = True
                                 continue
                         except Exception as oag_err:
                             logger.warning("OAG Flight Info error for %s: %s", flt_clean, oag_err)
                             break
+                    if oag_limit_hit and oag_data is None:
+                        oag_exhausted = True
+                        _mark_provider_exhausted("oag", now_ts)
 
                     instances = (oag_data or {}).get("data") or []
                     if instances:
@@ -2435,14 +2454,13 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             "travel_from": item.travel_from,
                             "travel_to": item.travel_to,
                             "configured": True,
-                            "source": "oag",
                             "exact_date_match": True,
                             "changed": len(changes) > 0,
                             "status": "changed" if changes else str(matched.get("flightType") or "scheduled").lower(),
                             "live_date": live_date,
                             "live_departure_time": live_dep_time,
                             "live_arrival_time": live_arr_time,
-                            "message": " • ".join(changes) if changes else "On time (matches OAG schedule).",
+                            "message": " • ".join(changes) if changes else "On time (matches live schedule).",
                             "google_url": google_url,
                         }
                         _LIVE_FLIGHT_CACHE[cache_key] = {"ts": now_ts, "result": res_obj}
@@ -2455,9 +2473,14 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                         "https://serpapi.com/search.json",
                         params={"engine": "google", "q": google_query, "api_key": serpapi_key},
                     )
+                    if s_resp.status_code in (401, 403, 429):
+                        serpapi_exhausted = True
+                        _mark_provider_exhausted("serpapi", now_ts)
+                        raise RuntimeError(f"SerpAPI limit ({s_resp.status_code})")
                     s_data = s_resp.json()
                     if s_data.get("error"):
                         serpapi_exhausted = True
+                        _mark_provider_exhausted("serpapi", now_ts)
                         raise RuntimeError(str(s_data.get("error")))
                     flight_res = s_data.get("flight_result") or {}
                     dates_list = flight_res.get("dates") or []
@@ -2536,18 +2559,17 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             changes.append(f"Status: {live_status} ({dep_delay} min delay)")
 
                         default_ok_msg = (
-                            "On time (matches Google)."
+                            "On time (matches live schedule)."
                             if exact_date_match
                             else f"Matches current {item.flight_number} schedule (ref {live_date})."
                         )
-                        results.append({
+                        res_obj = {
                             "id": item.id,
                             "flight_number": item.flight_number,
                             "pnr": item.pnr,
                             "travel_from": item.travel_from,
                             "travel_to": item.travel_to,
                             "configured": True,
-                            "source": "google",
                             "exact_date_match": exact_date_match,
                             "changed": len(changes) > 0,
                             "status": live_status.lower(),
@@ -2557,7 +2579,9 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             "time_diff_label": dep_diff if (dep_diff_mins is not None and abs(dep_diff_mins) > 30) else "",
                             "message": " • ".join(changes) if changes else default_ok_msg,
                             "google_url": google_url,
-                        })
+                        }
+                        _LIVE_FLIGHT_CACHE[cache_key] = {"ts": now_ts, "result": res_obj}
+                        results.append(res_obj)
                         continue
 
                     if dates_list and target_iso:
@@ -2565,7 +2589,6 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                             "id": item.id,
                             "flight_number": item.flight_number,
                             "configured": True,
-                            "source": "google",
                             "changed": False,
                             "status": "not_found",
                             "message": "Live schedule opens within 48–72h of departure.",
@@ -2574,17 +2597,106 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                         continue
                 except Exception as exc:
                     logger.warning("SerpApi flight check error: %s", type(exc).__name__)
-                    if not api_key and not airlabs_key:
+                    if (not api_key or aviationstack_exhausted) and not airlabs_key:
                         results.append({
                             "id": item.id,
                             "flight_number": item.flight_number,
                             "configured": True,
                             "changed": False,
                             "status": "error",
-                            "message": "Google sync unavailable; check on Google.",
+                            "message": "Live schedule sync unavailable.",
                             "google_url": google_url,
                         })
                         continue
+
+            if api_key and not aviationstack_exhausted:
+                try:
+                    resp = await client.get(
+                        "http://api.aviationstack.com/v1/flights",
+                        params={"access_key": api_key, "flight_iata": flt_clean, "limit": 1},
+                    )
+                    if resp.status_code in (401, 403, 429):
+                        aviationstack_exhausted = True
+                        _mark_provider_exhausted("aviationstack", now_ts)
+                        raise RuntimeError(f"AviationStack limit ({resp.status_code})")
+                    data = resp.json()
+                    if data.get("error"):
+                        aviationstack_exhausted = True
+                        _mark_provider_exhausted("aviationstack", now_ts)
+                        raise RuntimeError(str((data.get("error") or {}).get("code") or "aviationstack_error"))
+                    flight_row = (data.get("data") or [None])[0]
+                    if flight_row:
+                        dep_info = flight_row.get("departure") or {}
+                        arr_info = flight_row.get("arrival") or {}
+                        live_status = (flight_row.get("flight_status") or "").lower()
+                        live_dep_iso = dep_info.get("estimated") or dep_info.get("scheduled") or ""
+                        live_arr_iso = arr_info.get("estimated") or arr_info.get("scheduled") or ""
+
+                        live_date = ""
+                        live_dep_time = ""
+                        live_arr_time = ""
+                        live_iso_date = live_dep_iso[:10] if len(live_dep_iso) >= 10 else ""
+                        allowed_dates = set()
+                        if target_iso:
+                            allowed_dates.add(target_iso)
+                            try:
+                                allowed_dates.add(
+                                    (datetime.strptime(target_iso, "%Y-%m-%d").date() + timedelta(days=1)).isoformat()
+                                )
+                            except ValueError:
+                                pass
+                        if (live_iso_date and live_iso_date < today_iso) or (
+                            allowed_dates and live_iso_date and live_iso_date not in allowed_dates
+                        ):
+                            results.append({
+                                "id": item.id,
+                                "flight_number": item.flight_number,
+                                "configured": True,
+                                "changed": False,
+                                "status": "not_found",
+                                "message": "Live schedule opens within 48–72h of departure.",
+                                "google_url": google_url,
+                            })
+                            continue
+                        if len(live_dep_iso) >= 16:
+                            y, m, d = live_dep_iso[:10].split("-")
+                            live_date = f"{d}/{m}/{y}"
+                            live_dep_time = live_dep_iso[11:16]
+                        if len(live_arr_iso) >= 16:
+                            live_arr_time = live_arr_iso[11:16]
+
+                        dep_diff_mins = _time_diff_minutes(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else None
+                        dep_diff = _time_diff_label(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else ""
+                        delay_min = int(dep_info.get("delay") or 0)
+                        changes = []
+                        if dep_diff_mins is not None and abs(dep_diff_mins) > 30:
+                            changes.append(
+                                f"Departure changed: {item.departure_time} → {live_dep_time}"
+                                + (f" ({dep_diff})" if dep_diff else "")
+                            )
+                        if delay_min > 30 and not changes:
+                            changes.append(
+                                f"Status: {live_status.title()} ({delay_min} min delay)"
+                            )
+
+                        res_obj = {
+                            "id": item.id,
+                            "flight_number": item.flight_number,
+                            "configured": True,
+                            "changed": len(changes) > 0,
+                            "status": live_status or "checked",
+                            "live_date": live_date,
+                            "live_departure_time": live_dep_time,
+                            "live_arrival_time": live_arr_time,
+                            "time_diff_label": dep_diff if (dep_diff_mins is not None and abs(dep_diff_mins) > 30) else "",
+                            "message": " • ".join(changes) if changes else "On time (matches live schedule).",
+                            "google_url": google_url,
+                        }
+                        _LIVE_FLIGHT_CACHE[cache_key] = {"ts": now_ts, "result": res_obj}
+                        results.append(res_obj)
+                        continue
+                except Exception as exc:
+                    logger.warning("AviationStack flight check error: %s", type(exc).__name__)
 
             if airlabs_key:
                 try:
@@ -2633,113 +2745,15 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                 except Exception:
                     pass
 
-            if not api_key:
-                results.append({
-                    "id": item.id,
-                    "flight_number": item.flight_number,
-                    "configured": True,
-                    "changed": False,
-                    "status": "not_found",
-                    "message": "No live flight box returned on Google yet.",
-                    "google_url": google_url,
-                })
-                continue
-
-            try:
-                resp = await client.get(
-                    "http://api.aviationstack.com/v1/flights",
-                    params={"access_key": api_key, "flight_iata": flt_clean, "limit": 1},
-                )
-                data = resp.json()
-                flight_row = (data.get("data") or [None])[0]
-                if not flight_row:
-                    results.append({
-                        "id": item.id,
-                        "flight_number": item.flight_number,
-                        "configured": True,
-                        "changed": False,
-                        "status": "not_found",
-                        "message": "No live schedule returned yet for this flight.",
-                        "google_url": google_url,
-                    })
-                    continue
-
-                dep_info = flight_row.get("departure") or {}
-                arr_info = flight_row.get("arrival") or {}
-                live_status = (flight_row.get("flight_status") or "").lower()
-                live_dep_iso = dep_info.get("estimated") or dep_info.get("scheduled") or ""
-                live_arr_iso = arr_info.get("estimated") or arr_info.get("scheduled") or ""
-
-                live_date = ""
-                live_dep_time = ""
-                live_arr_time = ""
-                live_iso_date = live_dep_iso[:10] if len(live_dep_iso) >= 10 else ""
-                allowed_dates = set()
-                if target_iso:
-                    allowed_dates.add(target_iso)
-                    try:
-                        allowed_dates.add(
-                            (datetime.strptime(target_iso, "%Y-%m-%d").date() + timedelta(days=1)).isoformat()
-                        )
-                    except ValueError:
-                        pass
-                if (live_iso_date and live_iso_date < today_iso) or (
-                    allowed_dates and live_iso_date and live_iso_date not in allowed_dates
-                ):
-                    results.append({
-                        "id": item.id,
-                        "flight_number": item.flight_number,
-                        "configured": True,
-                        "changed": False,
-                        "status": "not_found",
-                        "message": "Live schedule opens within 48–72h of departure.",
-                        "google_url": google_url,
-                    })
-                    continue
-                if len(live_dep_iso) >= 16:
-                    y, m, d = live_dep_iso[:10].split("-")
-                    live_date = f"{d}/{m}/{y}"
-                    live_dep_time = live_dep_iso[11:16]
-                if len(live_arr_iso) >= 16:
-                    live_arr_time = live_arr_iso[11:16]
-
-                dep_diff_mins = _time_diff_minutes(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else None
-                dep_diff = _time_diff_label(item.departure_time, live_dep_time) if (item.departure_time and live_dep_time) else ""
-                delay_min = int(dep_info.get("delay") or 0)
-                changes = []
-                if dep_diff_mins is not None and abs(dep_diff_mins) > 30:
-                    changes.append(
-                        f"Departure changed: {item.departure_time} → {live_dep_time}"
-                        + (f" ({dep_diff})" if dep_diff else "")
-                    )
-                if delay_min > 30 and not changes:
-                    changes.append(
-                        f"Status: {live_status.title()} ({delay_min} min delay)"
-                    )
-
-                results.append({
-                    "id": item.id,
-                    "flight_number": item.flight_number,
-                    "configured": True,
-                    "changed": len(changes) > 0,
-                    "status": live_status or "checked",
-                    "live_date": live_date,
-                    "live_departure_time": live_dep_time,
-                    "live_arrival_time": live_arr_time,
-                    "time_diff_label": dep_diff if (dep_diff_mins is not None and abs(dep_diff_mins) > 30) else "",
-                    "message": " • ".join(changes) if changes else "On time (matches saved schedule).",
-                    "google_url": google_url,
-                })
-            except Exception as exc:
-                results.append({
-                    "id": item.id,
-                    "flight_number": item.flight_number,
-                    "configured": True,
-                    "changed": False,
-                    "status": "error",
-                    "message": f"Live check error: {type(exc).__name__}",
-                    "google_url": google_url,
-                })
+            results.append({
+                "id": item.id,
+                "flight_number": item.flight_number,
+                "configured": True,
+                "changed": False,
+                "status": "not_found",
+                "message": "No live schedule returned yet for this flight.",
+                "google_url": google_url,
+            })
 
     return {"results": results}
 
