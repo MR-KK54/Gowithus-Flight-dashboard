@@ -26,6 +26,8 @@ export default function FlightReportSection({
   currentUserEmail = '',
   teamUsers = [],
   activityLogs = [],
+  deletedAdminLogIds = [],
+  onDeleteActivityLogs,
   acknowledgedFlightAlerts = [],
   onAcknowledgeFlightAlert,
   onBack,
@@ -38,6 +40,8 @@ export default function FlightReportSection({
   const [attendanceFilter, setAttendanceFilter] = useState('ALL')
   const [logUserFilter, setLogUserFilter] = useState('ALL')
   const [logModuleFilter, setLogModuleFilter] = useState('ALL')
+  const [logSortBy, setLogSortBy] = useState('newest')
+  const [logDeleteRange, setLogDeleteRange] = useState('day')
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('date_desc')
 
@@ -357,12 +361,14 @@ export default function FlightReportSection({
         })),
     ]
       .filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx)
+      .filter((item) => !(deletedAdminLogIds || []).includes(item.id))
       .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
 
     return combined
   }, [
     isSuperAdmin,
     activityLogs,
+    deletedAdminLogIds,
     leaveRequests,
     teamUsers,
     visaRecords,
@@ -381,15 +387,29 @@ export default function FlightReportSection({
       return true
     })
 
-    if (!q) return filteredBySelect
-    return filteredBySelect.filter((l) =>
-      [l.actor, l.actor_email, l.category, l.action, l.details, l.timestamp]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-        .includes(q)
-    )
-  }, [allAdminLogs, searchQuery, logUserFilter, logModuleFilter])
+    const matched = !q
+      ? filteredBySelect
+      : filteredBySelect.filter((l) =>
+          [l.actor, l.actor_email, l.category, l.action, l.details, l.timestamp]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        )
+
+    return [...matched].sort((a, b) => {
+      if (logSortBy === 'oldest') {
+        return String(a.timestamp || '').localeCompare(String(b.timestamp || ''))
+      }
+      if (logSortBy === 'user_asc') {
+        return String(a.actor || '').localeCompare(String(b.actor || ''))
+      }
+      if (logSortBy === 'module_asc') {
+        return String(a.category || '').localeCompare(String(b.category || ''))
+      }
+      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''))
+    })
+  }, [allAdminLogs, searchQuery, logUserFilter, logModuleFilter, logSortBy])
 
   const logFilterOptions = useMemo(() => {
     const users = Array.from(
@@ -1074,9 +1094,59 @@ export default function FlightReportSection({
                   </option>
                 ))}
               </select>
+              <select
+                value={logSortBy}
+                onChange={(e) => setLogSortBy(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+              >
+                <option value="newest">Sort: Newest First</option>
+                <option value="oldest">Sort: Oldest First</option>
+                <option value="user_asc">Sort: Username (A–Z)</option>
+                <option value="module_asc">Sort: Module (A–Z)</option>
+              </select>
               <span className="text-[11px] text-slate-500">
                 Showing {adminLogs.length} status update{adminLogs.length === 1 ? '' : 's'}
               </span>
+              {onDeleteActivityLogs && (
+                <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={logDeleteRange}
+                    onChange={(e) => setLogDeleteRange(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-red-400 focus:outline-none"
+                  >
+                    <option value="day">Last 1 Day (24h)</option>
+                    <option value="week">Last 1 Week (7d)</option>
+                    <option value="month">Last 1 Month (30d)</option>
+                    <option value="all">All Logs</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nowMs = Date.now()
+                      const rangeMsMap = {
+                        day: 24 * 3600 * 1000,
+                        week: 7 * 24 * 3600 * 1000,
+                        month: 30 * 24 * 3600 * 1000,
+                      }
+                      const cutoffMs =
+                        logDeleteRange === 'all'
+                          ? 0
+                          : nowMs - (rangeMsMap[logDeleteRange] || rangeMsMap.day)
+                      const matchingIds = adminLogs
+                        .filter((l) => {
+                          if (logDeleteRange === 'all') return true
+                          const ms = l.timestamp ? new Date(l.timestamp).getTime() : 0
+                          return !Number.isNaN(ms) && ms >= cutoffMs
+                        })
+                        .map((l) => l.id)
+                      onDeleteActivityLogs(logDeleteRange, matchingIds)
+                    }}
+                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+                  >
+                    Delete Logs
+                  </button>
+                </div>
+              )}
             </div>
             {adminLogs.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">

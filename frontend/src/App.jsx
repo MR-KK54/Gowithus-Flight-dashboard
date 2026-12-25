@@ -575,6 +575,7 @@ function PassportDashboard({
   const [leaveRequests, setLeaveRequests] = useState([])
   const [siteActiveRecords, setSiteActiveRecords] = useState([])
   const [activityLogs, setActivityLogs] = useState([])
+  const [deletedAdminLogIds, setDeletedAdminLogIds] = useState([])
   const recordActivityLog = useCallback(
     (category, action, details = '') => {
       const entry = {
@@ -598,12 +599,49 @@ function PassportDashboard({
   )
   const loadActivityLogs = useCallback(async () => {
     try {
-      const saved = await fetchAppSetting('activity_logs')
+      const [saved, deletedIds] = await Promise.all([
+        fetchAppSetting('activity_logs'),
+        fetchAppSetting('deleted_admin_log_ids'),
+      ])
       if (Array.isArray(saved)) setActivityLogs(saved)
+      if (Array.isArray(deletedIds)) setDeletedAdminLogIds(deletedIds)
     } catch {
       // ignore load error
     }
   }, [])
+  const handleDeleteActivityLogs = useCallback(
+    (range, visibleMatchingIds = []) => {
+      const nowMs = Date.now()
+      const rangeMsMap = {
+        day: 24 * 3600 * 1000,
+        week: 7 * 24 * 3600 * 1000,
+        month: 30 * 24 * 3600 * 1000,
+      }
+      const cutoffMs = range === 'all' ? 0 : nowMs - (rangeMsMap[range] || rangeMsMap.day)
+      const isInRange = (ts) => {
+        if (range === 'all') return true
+        const ms = ts ? new Date(ts).getTime() : 0
+        return !Number.isNaN(ms) && ms >= cutoffMs
+      }
+      setActivityLogs((prev) => {
+        const next = prev.filter((item) => !isInRange(item.timestamp))
+        upsertAppSetting('activity_logs', next)
+          .then(() => broadcastWorkspaceUpdate('activity_logs'))
+          .catch(() => {})
+        return next
+      })
+      if (Array.isArray(visibleMatchingIds) && visibleMatchingIds.length > 0) {
+        setDeletedAdminLogIds((prev) => {
+          const next = Array.from(new Set([...prev, ...visibleMatchingIds])).slice(-1000)
+          upsertAppSetting('deleted_admin_log_ids', next).catch(() => {})
+          return next
+        })
+      }
+      const labelMap = { day: 'last 24 hours (Day)', week: 'last 7 days (Week)', month: 'last 30 days (Month)', all: 'all' }
+      showToast(`Deleted logs for ${labelMap[range] || range}.`)
+    },
+    [broadcastWorkspaceUpdate, showToast]
+  )
   const loadSiteActiveRecords = useCallback(async () => {
     try {
       const saved = await fetchAppSetting('site_active_times')
@@ -4110,6 +4148,8 @@ function PassportDashboard({
               currentUserEmail={normalizedUserEmail || userEmail}
               teamUsers={teamUsers}
               activityLogs={activityLogs}
+              deletedAdminLogIds={deletedAdminLogIds}
+              onDeleteActivityLogs={handleDeleteActivityLogs}
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
