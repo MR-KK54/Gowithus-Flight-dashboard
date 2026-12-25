@@ -604,11 +604,32 @@ function PassportDashboard({
       hours: hrs,
     }
   }
+  const autoFormatPermissionInput = (raw, prevRaw = '') => {
+    let val = String(raw || '').toUpperCase()
+    const isDeleting = val.length < String(prevRaw || '').length
+    if (isDeleting) return val
+    // Auto-insert colon between 4 digits like 1000 -> 10:00
+    val = val.replace(/\b(\d{2})(\d{2})\b/g, '$1:$2')
+    // Auto-space before AM/PM like 10:00AM -> 10:00 AM
+    val = val.replace(/(\d)(AM|PM)\b/g, '$1 $2')
+    // Auto-append " - " after first AM/PM if user hasn't typed separator yet
+    if (/^\s*\d{1,2}(?::\d{2})?\s+(?:AM|PM)$/.test(val)) {
+      return `${val.trim()} - `
+    }
+    // Auto-append " IST" once second AM/PM is typed
+    const twoTimes = /^(\s*\d{1,2}(?::\d{2})?\s+(?:AM|PM)\s*-\s*\d{1,2}(?::\d{2})?\s+(?:AM|PM))$/.exec(
+      val
+    )
+    if (twoTimes) {
+      return `${twoTimes[1].trim()} IST`
+    }
+    return val
+  }
   const [leaveDraft, setLeaveDraft] = useState({
     type: 'Leave Request',
     date: '',
-    durationHours: '2',
-    timeRange: '10:00 AM - 12:00 PM IST',
+    durationHours: '0',
+    timeRange: '',
     reason: '',
   })
   const getMonthlyLeaveStats = (emailVal, dateVal, excludeId = '') => {
@@ -5229,8 +5250,8 @@ function PassportDashboard({
                     setLeaveDraft({
                       type: 'Leave Request',
                       date: '',
-                      durationHours: '2',
-                      timeRange: '10:00 AM - 12:00 PM IST',
+                      durationHours: '0',
+                      timeRange: '',
                       reason: '',
                     })
                     showToast(
@@ -5291,13 +5312,9 @@ function PassportDashboard({
                         <span className="text-xs font-semibold text-slate-700">
                           Time Window (IST)
                         </span>
-                        {parsed.valid ? (
+                        {parsed.valid && (
                           <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#1D63C8]">
                             {parsed.hours} {parsed.hours === 1 ? 'hr' : 'hrs'}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-medium text-slate-400">
-                            Format: 10:00 AM - 7:00 PM IST
                           </span>
                         )}
                       </div>
@@ -5306,12 +5323,15 @@ function PassportDashboard({
                         required
                         value={leaveDraft.timeRange}
                         onChange={(e) => {
-                          const upperVal = e.target.value.toUpperCase()
-                          const res = parsePermissionTimeWindow(upperVal)
+                          const formattedVal = autoFormatPermissionInput(
+                            e.target.value,
+                            leaveDraft.timeRange
+                          )
+                          const res = parsePermissionTimeWindow(formattedVal)
                           setLeaveDraft((prev) => ({
                             ...prev,
-                            timeRange: upperVal,
-                            durationHours: res.valid ? String(res.hours) : prev.durationHours,
+                            timeRange: formattedVal,
+                            durationHours: res.valid ? String(res.hours) : '0',
                           }))
                         }}
                         onBlur={() => {
