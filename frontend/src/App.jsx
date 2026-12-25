@@ -608,8 +608,13 @@ function PassportDashboard({
     let val = String(raw || '').toUpperCase()
     const isDeleting = val.length < String(prevRaw || '').length
     if (isDeleting) return val
-    // Auto-insert colon between 4 digits like 1000 -> 10:00
-    val = val.replace(/\b(\d{2})(\d{2})\b/g, '$1:$2')
+    // Auto-insert colon for 3- or 4-digit times (e.g. 700 -> 7:00, 0700 -> 7:00, 1000 -> 10:00)
+    val = val.replace(/\b(0?[1-9]|1[0-2])(\d{2})\b/g, (_, h, m) => `${Number(h)}:${m}`)
+    // Auto-expand bare hour + AM/PM (e.g. 7PM -> 7:00 PM, 10AM -> 10:00 AM)
+    val = val.replace(
+      /\b(0?[1-9]|1[0-2])\s*(AM|PM)\b/g,
+      (_, h, mer) => `${Number(h)}:00 ${mer}`
+    )
     // Auto-space before AM/PM like 10:00AM -> 10:00 AM
     val = val.replace(/(\d)(AM|PM)\b/g, '$1 $2')
     // Auto-append " - " after first AM/PM if user hasn't typed separator yet
@@ -2794,11 +2799,11 @@ function PassportDashboard({
                 setIsNotificationOpen(false)
                 setIsLeaveModalOpen(true)
               }}
-              title="Time Off"
+              title="Leave Tracker"
               className="group relative inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700/70 hover:text-white"
             >
               <CalendarClock className="h-3.5 w-3.5 text-slate-300 transition group-hover:text-white" />
-              <span className="hidden sm:inline">Time Off</span>
+              <span className="hidden sm:inline">Leave Tracker</span>
               {isSuperAdmin && leaveRequests.filter((r) => r.status === 'pending').length > 0 && (
                 <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white shadow-xs">
                   {leaveRequests.filter((r) => r.status === 'pending').length}
@@ -5101,7 +5106,7 @@ function PassportDashboard({
                 </div>
                 <div>
                   <h2 className="text-sm font-bold tracking-tight text-white">
-                    Time Off
+                    Leave Tracker
                   </h2>
                 </div>
               </div>
