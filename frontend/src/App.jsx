@@ -2100,7 +2100,7 @@ function PassportDashboard({
       activeItem.previewUrl && !activeItem.previewUrl.startsWith('blob:')
         ? activeItem.previewUrl
         : ''
-    if (activeItem.file) {
+    if (!passportPreview && activeItem.file) {
       try {
         const fileDataUrl = await new Promise((resolve, reject) => {
           const reader = new FileReader()
