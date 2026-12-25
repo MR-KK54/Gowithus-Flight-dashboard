@@ -81,8 +81,22 @@ export default function FlightReportSection({
     return rows
   }, [travelEvents])
 
+  const isWithin7Days = (dStr) => {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(dStr || '').trim())
+    if (!m) return false
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
+    const sevenDaysOut = new Date(todayStart)
+    sevenDaysOut.setDate(sevenDaysOut.getDate() + 7)
+    sevenDaysOut.setHours(23, 59, 59, 999)
+    const dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+    return dt >= todayStart && dt <= sevenDaysOut
+  }
+
   const runLiveCheck = useCallback(async (events) => {
-    const withFlights = (events || []).filter((t) => (t.flight_number || '').trim())
+    const withFlights = (events || []).filter(
+      (t) => (t.flight_number || '').trim() && isWithin7Days(t.travel_date)
+    )
     if (withFlights.length === 0) return
     setIsChecking(true)
     try {
@@ -513,7 +527,7 @@ export default function FlightReportSection({
                   <th className="w-[13%] px-3.5 py-2.5">Flight &amp; PNR</th>
                   <th className="w-[13%] px-3.5 py-2.5">Route</th>
                   <th className="w-[15%] px-3.5 py-2.5">Ticket Date &amp; Time</th>
-                  <th className="w-[16%] px-3.5 py-2.5">Live Google Schedule</th>
+                  <th className="w-[16%] px-3.5 py-2.5">Live Flight Schedule</th>
                   <th className="w-[15%] px-3.5 py-2.5">Difference / Signal</th>
                   <th className="w-[10%] px-3.5 py-2.5 text-right">Google</th>
                 </tr>
