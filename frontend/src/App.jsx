@@ -3986,6 +3986,8 @@ function PassportDashboard({
             <FlightReportSection
               travelEvents={travelEvents}
               visaRecords={visaRecords}
+              hotelEvents={hotelEvents}
+              onViewHotel={() => setActiveTab('hotel')}
               leaveRequests={leaveRequests}
               isSuperAdmin={isSuperAdmin}
               currentUserEmail={normalizedUserEmail || userEmail}
@@ -4875,6 +4877,8 @@ function PassportDashboard({
               records={confirmedRecords}
               travelEvents={travelEvents}
               visaRecords={visaRecords}
+              hotelEvents={hotelEvents}
+              onViewHotel={() => setActiveTab('hotel')}
               initialSearchQuery={customerSearchTarget.query}
               initialExpandedCustomerId={customerSearchTarget.customerId}
               searchTriggerKey={customerSearchTarget.ts}

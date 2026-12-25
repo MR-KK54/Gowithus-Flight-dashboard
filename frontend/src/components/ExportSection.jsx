@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Hotel,
   MoreVertical,
   Plane,
   Plus,
@@ -172,6 +173,17 @@ function getCustomerVisaHistory(rec, visaRecords = []) {
   })
 }
 
+function getCustomerHotelHistory(rec, hotelEvents = []) {
+  const fn = (rec.first_name || '').trim().toLowerCase()
+  const ln = (rec.last_name || '').trim().toLowerCase()
+  return (hotelEvents || []).filter((h) => {
+    const hName = (h.passenger_name || '').toLowerCase()
+    if (fn && ln) return hName.includes(fn) && hName.includes(ln)
+    if (fn) return hName.includes(fn)
+    return false
+  })
+}
+
 function isRenderableImage(url) {
   if (!url || typeof url !== 'string') return false
   if (isPdfMedia(url)) return false
@@ -238,8 +250,10 @@ function RecordCard({
   onToggleExpand,
   travelHistory = [],
   visaHistory = [],
+  hotelHistory = [],
   onViewTravel,
   onViewVisa,
+  onViewHotel,
   copiedId,
   onCopyOne,
   onEditRecord,
@@ -252,6 +266,7 @@ function RecordCard({
   const [showDetails, setShowDetails] = useState(Boolean(defaultShowDetails))
   const [showHistory, setShowHistory] = useState(false)
   const [showVisaHistory, setShowVisaHistory] = useState(false)
+  const [showHotelHistory, setShowHotelHistory] = useState(false)
   const [visaSearch, setVisaSearch] = useState('')
   const [loadingMedia, setLoadingMedia] = useState(false)
   const [savingKind, setSavingKind] = useState(null) // null | 'photo' | 'passport'
@@ -413,6 +428,7 @@ function RecordCard({
                     setCardMenuOpen(false)
                     setShowHistory((v) => !v)
                     setShowVisaHistory(false)
+                    setShowHotelHistory(false)
                   }}
                   className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium hover:bg-slate-50 ${
                     showHistory ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
@@ -427,6 +443,7 @@ function RecordCard({
                     setCardMenuOpen(false)
                     setShowVisaHistory((v) => !v)
                     setShowHistory(false)
+                    setShowHotelHistory(false)
                   }}
                   className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium hover:bg-slate-50 ${
                     showVisaHistory ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700'
@@ -434,6 +451,21 @@ function RecordCard({
                 >
                   <FileBadge2 className="h-3.5 w-3.5 text-indigo-600" />
                   <span>Visa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCardMenuOpen(false)
+                    setShowHotelHistory((v) => !v)
+                    setShowHistory(false)
+                    setShowVisaHistory(false)
+                  }}
+                  className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium hover:bg-slate-50 ${
+                    showHotelHistory ? 'bg-sky-50 text-sky-700' : 'text-slate-700'
+                  }`}
+                >
+                  <Hotel className="h-3.5 w-3.5 text-sky-600" />
+                  <span>Hotel</span>
                 </button>
                 <div className="my-1 border-t border-slate-100" />
                 <button
@@ -758,7 +790,65 @@ function RecordCard({
         </div>
       )}
 
-      {showDetails && !showHistory && !showVisaHistory && (
+      {showHotelHistory && (
+        <div className="mt-2.5 space-y-2 rounded-lg border border-sky-100 bg-sky-50/40 p-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sky-900">
+              Hotel Records ({hotelHistory.length})
+            </span>
+            {onViewHotel && (
+              <button
+                type="button"
+                onClick={() => onViewHotel()}
+                className="rounded border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-50"
+              >
+                Open Hotel →
+              </button>
+            )}
+          </div>
+          {hotelHistory.length === 0 ? (
+            <p className="text-slate-500">No hotel records found for this customer.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {hotelHistory.map((h) => (
+                <div
+                  key={h.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-100 bg-white px-2.5 py-1.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-900">{h.hotel_name || '—'}</span>
+                    {(h.confirmation_no || h.booking_ref) && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                        {h.confirmation_no || h.booking_ref}
+                      </span>
+                    )}
+                    {h.room_type && (
+                      <span className="text-[11px] text-slate-600">{h.room_type}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-medium text-slate-600">
+                    <span>
+                      {h.check_in_date || '—'}
+                      {h.check_out_date ? ` → ${h.check_out_date}` : ''}
+                    </span>
+                    {onViewHotel && (
+                      <button
+                        type="button"
+                        onClick={() => onViewHotel(h)}
+                        className="shrink-0 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                      >
+                        View →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showDetails && !showHistory && !showVisaHistory && !showHotelHistory && (
         <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 pt-1 text-[11px] sm:grid-cols-5">
           {MAIN_FIELD_LABELS.map(([key, label]) => (
             <div key={key}>
@@ -1066,6 +1156,7 @@ export default function ExportSection({
   records,
   travelEvents = [],
   visaRecords = [],
+  hotelEvents = [],
   isDownloading,
   copiedId,
   onCopyOne,
@@ -1077,6 +1168,7 @@ export default function ExportSection({
   onClearAll,
   onViewTravel,
   onViewVisa,
+  onViewHotel,
   onAttachPassportMedia,
   onLoadRecordMedia,
   onAddFamilyMember,
@@ -1406,8 +1498,10 @@ export default function ExportSection({
               isExpanded
               travelHistory={getCustomerTravelHistory(viewingRec, travelEvents, records)}
               visaHistory={getCustomerVisaHistory(viewingRec, visaRecords)}
+              hotelHistory={getCustomerHotelHistory(viewingRec, hotelEvents)}
               onViewTravel={onViewTravel}
               onViewVisa={onViewVisa}
+              onViewHotel={onViewHotel}
               copiedId={copiedId}
               onCopyOne={onCopyOne}
               onEditRecord={onEditRecord}
@@ -1646,8 +1740,10 @@ export default function ExportSection({
                               isExpanded
                               travelHistory={getCustomerTravelHistory(rec, travelEvents, records)}
                               visaHistory={getCustomerVisaHistory(rec, visaRecords)}
+                              hotelHistory={getCustomerHotelHistory(rec, hotelEvents)}
                               onViewTravel={onViewTravel}
                               onViewVisa={onViewVisa}
+                              onViewHotel={onViewHotel}
                               copiedId={copiedId}
                               onCopyOne={onCopyOne}
                               onEditRecord={onEditRecord}
