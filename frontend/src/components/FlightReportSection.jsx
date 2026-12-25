@@ -21,7 +21,6 @@ export default function FlightReportSection({
   tourEvents = [],
   records = [],
   leaveRequests = [],
-  siteActiveRecords = [],
   isSuperAdmin = false,
   currentUserEmail = '',
   teamUsers = [],
@@ -227,24 +226,6 @@ export default function FlightReportSection({
     () => expandedFlights.filter((ev) => String(ev.travel_date || '').trim() === todayDdmmyyyy).length,
     [expandedFlights, todayDdmmyyyy]
   )
-
-  const filteredSiteActive = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    const cleanEm = String(currentUserEmail || '').trim().toLowerCase()
-    return [...(siteActiveRecords || [])]
-      .filter((r) => {
-        if (!isSuperAdmin && String(r.user_email || '').trim().toLowerCase() !== cleanEm) {
-          return false
-        }
-        if (!q) return true
-        return [r.user_name, r.user_email, r.date]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(q)
-      })
-      .sort((a, b) => String(b.last_active || b.date || '').localeCompare(String(a.last_active || a.date || '')))
-  }, [siteActiveRecords, isSuperAdmin, currentUserEmail, searchQuery])
 
   const filteredAttendance = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -536,7 +517,6 @@ export default function FlightReportSection({
             { id: 'today_flights', label: `Today Flight Tickets (${todayFlightsCount})` },
             { id: 'upcoming_flights', label: `Upcoming Flight Tickets (${counts.total})` },
             { id: 'attendance', label: `Attendance Record (${filteredAttendance.length})` },
-            { id: 'site_active', label: `Site Active Times (${filteredSiteActive.length})` },
             { id: 'visa', label: `Visa Reports (${(visaRecords || []).length})` },
             ...(isSuperAdmin ? [{ id: 'logs', label: `Logs (${adminLogs.length})` }] : []),
           ].map((tab) => (
@@ -908,86 +888,6 @@ export default function FlightReportSection({
                         </td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
-        {reportCategory === 'site_active' && (
-          <div className="space-y-3">
-            {filteredSiteActive.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
-                No site active time records yet.
-              </p>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
-                    <tr>
-                      <th className="px-3.5 py-2.5">Date</th>
-                      {isSuperAdmin && <th className="px-3.5 py-2.5">Username</th>}
-                      <th className="px-3.5 py-2.5">In Time</th>
-                      <th className="px-3.5 py-2.5">Last Active</th>
-                      <th className="px-3.5 py-2.5">Active Duration</th>
-                      <th className="px-3.5 py-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {filteredSiteActive.map((rec) => {
-                      const mins = Math.max(0, Number(rec.active_minutes || 0))
-                      const hrs = Math.floor(mins / 60)
-                      const remMins = mins % 60
-                      const durLabel = hrs > 0 ? `${hrs}h ${remMins}m` : `${remMins}m`
-                      const lastMs = rec.last_active ? new Date(rec.last_active).getTime() : 0
-                      const isOnline = lastMs > 0 && Date.now() - lastMs <= 120000
-                      const fmtTime = (iso) =>
-                        iso
-                          ? new Date(iso).toLocaleTimeString('en-IN', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              hour12: true,
-                            })
-                          : '—'
-                      return (
-                        <tr key={rec.id} className="hover:bg-slate-50/70">
-                          <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-slate-700">
-                            {String(rec.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}
-                          </td>
-                          {isSuperAdmin && (
-                            <td className="px-3.5 py-2.5">
-                              <div className="font-semibold text-slate-900">
-                                {rec.user_name || rec.user_email}
-                              </div>
-                              {rec.user_email && (
-                                <div className="text-[10px] text-slate-400">{rec.user_email}</div>
-                              )}
-                            </td>
-                          )}
-                          <td className="whitespace-nowrap px-3.5 py-2.5 font-medium text-emerald-700">
-                            {fmtTime(rec.in_time)}
-                          </td>
-                          <td className="whitespace-nowrap px-3.5 py-2.5 text-slate-600">
-                            {fmtTime(rec.last_active)}
-                          </td>
-                          <td className="whitespace-nowrap px-3.5 py-2.5 font-semibold text-slate-800">
-                            {durLabel}
-                          </td>
-                          <td className="px-3.5 py-2.5">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                isOnline
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {isOnline ? 'Online' : 'Offline'}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
                   </tbody>
                 </table>
               </div>
