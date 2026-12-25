@@ -717,6 +717,74 @@ function PassportDashboard({
     }).catch(() => {})
   }, [])
 
+  const TITLE_PREFIXES = ['Mr', 'Mrs', 'Ms', 'Miss', 'Dr', 'Mstr']
+  const normalizeCustomerNameKey = (val) =>
+    String(val || '')
+      .trim()
+      .replace(/^(?:mr|mrs|ms|miss|dr|mstr)\.?\s+/i, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
+
+  const parseCustomerNameParts = (rawName) => {
+    const clean = String(rawName || '').trim().replace(/\s+/g, ' ')
+    const parts = clean.split(' ').filter(Boolean)
+    const titleMatch = TITLE_PREFIXES.find(
+      (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
+    )
+    const rest = titleMatch ? parts.slice(1) : parts
+    return {
+      title: titleMatch || 'Mr',
+      firstName: rest[0] || clean || 'Domestic Client',
+      lastName: rest.slice(1).join(' '),
+    }
+  }
+
+  const findExistingCustomerByName = (records, rawName) => {
+    const key = normalizeCustomerNameKey(rawName)
+    if (!key) return null
+    return (
+      (records || []).find((r) => {
+        const candidate = normalizeCustomerNameKey(`${r.first_name || ''} ${r.last_name || ''}`)
+        const candidateWithTitle = normalizeCustomerNameKey(
+          `${r.title || ''} ${r.first_name || ''} ${r.last_name || ''}`
+        )
+        return (candidate && candidate === key) || (candidateWithTitle && candidateWithTitle === key)
+      }) || null
+    )
+  }
+
+  const handleQuickSaveDomesticCustomer = (raw) => {
+    const fullName = String(raw?.name || '').trim()
+    const existing = findExistingCustomerByName(confirmedRecords, fullName)
+    if (existing) {
+      showToast('Linked existing customer.')
+      return existing
+    }
+    const { title, firstName, lastName } = parseCustomerNameParts(fullName)
+    const newRec = {
+      id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title,
+      first_name: firstName,
+      last_name: lastName,
+      passport_number: '',
+      is_domestic: true,
+      familyRole: raw?.familyRole || '',
+      familyHeadId: raw?.familyHeadId || '',
+      familyHeadName: raw?.familyHeadName || '',
+      remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
+      created_at: new Date().toISOString(),
+    }
+    setConfirmedRecords((prev) => [newRec, ...prev])
+    if (isSupabaseConfigured) {
+      upsertPassportRecord(newRec).catch((err) => {
+        console.error('Failed to save domestic customer to Supabase:', err)
+        showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
+      })
+    }
+    showToast('Domestic customer saved (without passport).')
+    return newRec
+  }
+
   const isSyncingWorkspaceRef = useRef(false)
   const syncWorkspaceFromServer = useCallback(async () => {
     if (!isSupabaseConfigured || isSyncingWorkspaceRef.current) return
@@ -725,7 +793,7 @@ function PassportDashboard({
       await Promise.all([
         fetchPassportRecords()
           .then((remote) => {
-            if (Array.isArray(remote) && remote.length > 0) {
+            if (Array.isArray(remote)) {
               setConfirmedRecords((prev) => {
                 const localById = new Map(prev.map((p) => [p.id, p]))
                 return remote.map((r) => {
@@ -3897,46 +3965,7 @@ function PassportDashboard({
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
-              onQuickSaveDomesticCustomer={(raw) => {
-                const fullName = String(raw?.name || '').trim()
-                const parts = fullName.split(/\s+/).filter(Boolean)
-                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
-                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
-                )
-                const rest = titleMatch ? parts.slice(1) : parts
-                const firstName = rest[0] || fullName || 'Domestic Client'
-                const lastName = rest.slice(1).join(' ')
-                const existing = confirmedRecords.find((r) => {
-                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
-                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
-                })
-                if (existing) {
-                  showToast('Linked existing customer.')
-                  return existing
-                }
-                const newRec = {
-                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  title: titleMatch || 'Mr',
-                  first_name: firstName,
-                  last_name: lastName,
-                  passport_number: '',
-                  is_domestic: true,
-                  familyRole: raw?.familyRole || '',
-                  familyHeadId: raw?.familyHeadId || '',
-                  familyHeadName: raw?.familyHeadName || '',
-                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
-                  created_at: new Date().toISOString(),
-                }
-                setConfirmedRecords((prev) => [newRec, ...prev])
-                if (isSupabaseConfigured) {
-                  upsertPassportRecord(newRec).catch((err) => {
-                    console.error('Failed to save domestic customer to Supabase:', err)
-                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
-                  })
-                }
-                showToast('Domestic customer saved (without passport).')
-                return newRec
-              }}
+              onQuickSaveDomesticCustomer={handleQuickSaveDomesticCustomer}
               companyProfile={companyProfile}
               userName={displayUserName}
               onNavigate={(tab) => setActiveTab(tab)}
@@ -3996,46 +4025,7 @@ function PassportDashboard({
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
-              onQuickSaveDomesticCustomer={(raw) => {
-                const fullName = String(raw?.name || '').trim()
-                const parts = fullName.split(/\s+/).filter(Boolean)
-                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
-                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
-                )
-                const rest = titleMatch ? parts.slice(1) : parts
-                const firstName = rest[0] || fullName || 'Domestic Client'
-                const lastName = rest.slice(1).join(' ')
-                const existing = confirmedRecords.find((r) => {
-                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
-                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
-                })
-                if (existing) {
-                  showToast('Linked existing customer.')
-                  return existing
-                }
-                const newRec = {
-                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  title: titleMatch || 'Mr',
-                  first_name: firstName,
-                  last_name: lastName,
-                  passport_number: '',
-                  is_domestic: true,
-                  familyRole: raw?.familyRole || '',
-                  familyHeadId: raw?.familyHeadId || '',
-                  familyHeadName: raw?.familyHeadName || '',
-                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
-                  created_at: new Date().toISOString(),
-                }
-                setConfirmedRecords((prev) => [newRec, ...prev])
-                if (isSupabaseConfigured) {
-                  upsertPassportRecord(newRec).catch((err) => {
-                    console.error('Failed to save domestic customer to Supabase:', err)
-                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
-                  })
-                }
-                showToast('Domestic customer saved (without passport).')
-                return newRec
-              }}
+              onQuickSaveDomesticCustomer={handleQuickSaveDomesticCustomer}
               onBack={() => setActiveTab('dashboard')}
             />
           )}
@@ -4163,46 +4153,7 @@ function PassportDashboard({
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
-              onQuickSaveDomesticCustomer={(raw) => {
-                const fullName = String(raw?.name || '').trim()
-                const parts = fullName.split(/\s+/).filter(Boolean)
-                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
-                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
-                )
-                const rest = titleMatch ? parts.slice(1) : parts
-                const firstName = rest[0] || fullName || 'Domestic Client'
-                const lastName = rest.slice(1).join(' ')
-                const existing = confirmedRecords.find((r) => {
-                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
-                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
-                })
-                if (existing) {
-                  showToast('Linked existing customer.')
-                  return existing
-                }
-                const newRec = {
-                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  title: titleMatch || 'Mr',
-                  first_name: firstName,
-                  last_name: lastName,
-                  passport_number: '',
-                  is_domestic: true,
-                  familyRole: raw?.familyRole || '',
-                  familyHeadId: raw?.familyHeadId || '',
-                  familyHeadName: raw?.familyHeadName || '',
-                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
-                  created_at: new Date().toISOString(),
-                }
-                setConfirmedRecords((prev) => [newRec, ...prev])
-                if (isSupabaseConfigured) {
-                  upsertPassportRecord(newRec).catch((err) => {
-                    console.error('Failed to save domestic customer to Supabase:', err)
-                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
-                  })
-                }
-                showToast('Domestic customer saved (without passport).')
-                return newRec
-              }}
+              onQuickSaveDomesticCustomer={handleQuickSaveDomesticCustomer}
               onUpdateEvent={(updatedEv) => {
                 setTravelEvents((prev) =>
                   prev.map((e) => (e.id === updatedEv.id ? { ...e, ...updatedEv } : e))
@@ -4283,46 +4234,21 @@ function PassportDashboard({
               onBack={() => setActiveTab('dashboard')}
               onAddHotel={(h) => {
                 const guestName = String(h?.passenger_name || '').trim()
-                if (guestName) {
-                  const cleanGuest = guestName.toLowerCase()
-                  const exists = confirmedRecords.some((r) => {
-                    const withTitle = [r.title, r.first_name, r.last_name]
-                      .filter(Boolean)
-                      .join(' ')
-                      .trim()
-                      .toLowerCase()
-                    const withoutTitle = [r.first_name, r.last_name]
-                      .filter(Boolean)
-                      .join(' ')
-                      .trim()
-                      .toLowerCase()
-                    return (
-                      (withTitle && withTitle === cleanGuest) ||
-                      (withoutTitle && withoutTitle === cleanGuest)
-                    )
-                  })
-                  if (!exists) {
-                    const parts = guestName.split(/\s+/).filter(Boolean)
-                    const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
-                      (t) =>
-                        parts[0] &&
-                        t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
-                    )
-                    const rest = titleMatch ? parts.slice(1) : parts
-                    const newCust = {
-                      id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                      title: titleMatch || 'Mr',
-                      first_name: rest[0] || guestName,
-                      last_name: rest.slice(1).join(' '),
-                      passport_number: '',
-                      is_domestic: true,
-                      remarks: 'Added from Hotel Booking',
-                      created_at: new Date().toISOString(),
-                    }
-                    setConfirmedRecords((prev) => [newCust, ...prev])
-                    if (isSupabaseConfigured) {
-                      upsertPassportRecord(newCust).catch(() => {})
-                    }
+                if (guestName && !findExistingCustomerByName(confirmedRecords, guestName)) {
+                  const { title, firstName, lastName } = parseCustomerNameParts(guestName)
+                  const newCust = {
+                    id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    title,
+                    first_name: firstName,
+                    last_name: lastName,
+                    passport_number: '',
+                    is_domestic: true,
+                    remarks: 'Added from Hotel Booking',
+                    created_at: new Date().toISOString(),
+                  }
+                  setConfirmedRecords((prev) => [newCust, ...prev])
+                  if (isSupabaseConfigured) {
+                    upsertPassportRecord(newCust).catch(() => {})
                   }
                 }
                 setHotelEvents((prev) => [...prev, h])
@@ -4368,46 +4294,7 @@ function PassportDashboard({
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
-              onQuickSaveDomesticCustomer={(raw) => {
-                const fullName = String(raw?.name || '').trim()
-                const parts = fullName.split(/\s+/).filter(Boolean)
-                const titleMatch = ['Mr', 'Mrs', 'Ms', 'Dr', 'Mstr'].find(
-                  (t) => parts[0] && t.toLowerCase() === parts[0].replace('.', '').toLowerCase()
-                )
-                const rest = titleMatch ? parts.slice(1) : parts
-                const firstName = rest[0] || fullName || 'Domestic Client'
-                const lastName = rest.slice(1).join(' ')
-                const existing = confirmedRecords.find((r) => {
-                  const rn = `${r.first_name || ''} ${r.last_name || ''}`.trim().toLowerCase()
-                  return rn && rn === `${firstName} ${lastName}`.trim().toLowerCase()
-                })
-                if (existing) {
-                  showToast('Linked existing customer.')
-                  return existing
-                }
-                const newRec = {
-                  id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  title: titleMatch || 'Mr',
-                  first_name: firstName,
-                  last_name: lastName,
-                  passport_number: '',
-                  is_domestic: true,
-                  familyRole: raw?.familyRole || '',
-                  familyHeadId: raw?.familyHeadId || '',
-                  familyHeadName: raw?.familyHeadName || '',
-                  remarks: raw?.remarks || 'Domestic Travel (Without Passport)',
-                  created_at: new Date().toISOString(),
-                }
-                setConfirmedRecords((prev) => [newRec, ...prev])
-                if (isSupabaseConfigured) {
-                  upsertPassportRecord(newRec).catch((err) => {
-                    console.error('Failed to save domestic customer to Supabase:', err)
-                    showToast('Saved locally, but failed to sync customer to Supabase.', 'error')
-                  })
-                }
-                showToast('Domestic customer saved (without passport).')
-                return newRec
-              }}
+              onQuickSaveDomesticCustomer={handleQuickSaveDomesticCustomer}
               onBack={() => setActiveTab('dashboard')}
               onAddEvent={(ev) => {
                 setTravelEvents((prev) => [...prev, ev])
