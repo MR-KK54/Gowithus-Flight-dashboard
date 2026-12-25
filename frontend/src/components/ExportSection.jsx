@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import DocumentViewer from './DocumentViewer'
+import { apiFetch } from '../lib/supabase'
 
 const HEAD_ROLES = new Set(['Head', 'Grandfather', 'Grandmother', 'Father', 'Mother'])
 const MEMBER_ROLES = new Set(['Member', 'Son', 'Daughter', 'Spouse', 'Husband', 'Daughter / Spouse'])
@@ -203,6 +204,32 @@ function triggerFileDownload(url, filename) {
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
+}
+
+async function autoAlignPassportFile(file) {
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('page_index', '0')
+    formData.append('rotation', '0')
+    formData.append('auto_orient', 'true')
+    formData.append('enhance', 'true')
+    formData.append('scan_all_pages', 'false')
+    const resp = await apiFetch('/api/scan', {
+      method: 'POST',
+      body: formData,
+    })
+    if (resp.ok) {
+      const data = await resp.json()
+      const aligned = data?.results?.[0]?.preview_url
+      if (aligned && !aligned.startsWith('blob:')) {
+        return aligned
+      }
+    }
+  } catch {
+    // Fall back to raw file read if scan alignment is unavailable
+  }
+  return readUploadedMedia(file, false)
 }
 
 function readUploadedMedia(file, compressImage = false) {
@@ -1017,7 +1044,7 @@ function RecordCard({
                     if (!file) return
                     setSavingKind('passport')
                     try {
-                      const dataUrl = await readUploadedMedia(file, false)
+                      const dataUrl = await autoAlignPassportFile(file)
                       if (dataUrl) {
                         await onAttachPassportMedia(rec.id, dataUrl, 'passport', file.name || '')
                         setUploadChoiceOpen(false)
@@ -1068,10 +1095,10 @@ function RecordCard({
                         if (!file) return
                         setSavingMedia(true)
                         try {
-                          const dataUrl = await readUploadedMedia(
-                            file,
+                          const dataUrl =
                             previewModal.kind === 'photo'
-                          )
+                              ? await readUploadedMedia(file, true)
+                              : await autoAlignPassportFile(file)
                           if (dataUrl) {
                             await onAttachPassportMedia(
                               rec.id,
