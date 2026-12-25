@@ -655,7 +655,7 @@ async def check_approval_status(email: str = "") -> Dict[str, Any]:
             params={"per_page": 1000},
         )
         if resp.status_code != 200:
-            return {"status": "pending"}
+            return {"status": "unknown"}
         users_list = (resp.json() or {}).get("users") or []
     for u in users_list:
         if str(u.get("email") or "").strip().lower() == clean_email:

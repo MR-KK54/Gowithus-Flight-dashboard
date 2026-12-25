@@ -621,12 +621,35 @@ export function getApiUrl(path) {
     : path
 }
 
+let _refreshPromise = null
+async function getValidAccessToken(forceRefresh = false) {
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw error
+  let activeSession = data.session
+  const needsRefresh =
+    forceRefresh ||
+    (activeSession?.expires_at &&
+      activeSession.expires_at * 1000 < Date.now() + 60000)
+  if (needsRefresh && activeSession) {
+    if (!_refreshPromise) {
+      _refreshPromise = supabase.auth
+        .refreshSession()
+        .catch(() => null)
+        .finally(() => {
+          _refreshPromise = null
+        })
+    }
+    const refreshed = await _refreshPromise
+    if (refreshed?.data?.session?.access_token) {
+      activeSession = refreshed.data.session
+    }
+  }
+  return activeSession?.access_token || ''
+}
+
 export async function apiFetch(input, init = {}) {
   const { skipAuth = false, ...fetchInit } = init
-  const url =
-    typeof input === 'string' && input.startsWith('/api') && API_BASE
-      ? `${API_BASE}${input}`
-      : input
+  const url = getApiUrl(input)
 
   if (skipAuth) {
     return fetch(url, fetchInit)
@@ -636,34 +659,20 @@ export async function apiFetch(input, init = {}) {
     throw new Error('Supabase authentication is not configured.')
   }
 
-  const { data, error } = await supabase.auth.getSession()
-  if (error) throw error
-  let activeSession = data.session
-  if (
-    activeSession?.expires_at &&
-    activeSession.expires_at * 1000 < Date.now() + 60000
-  ) {
-    const refreshed = await supabase.auth.refreshSession().catch(() => null)
-    if (refreshed?.data?.session?.access_token) {
-      activeSession = refreshed.data.session
-    }
-  }
-  if (!activeSession?.access_token) {
+  const token = await getValidAccessToken(false)
+  if (!token) {
     throw new Error('Sign in before using the application.')
   }
 
   const headers = new Headers(fetchInit.headers || {})
-  headers.set('Authorization', `Bearer ${activeSession.access_token}`)
+  headers.set('Authorization', `Bearer ${token}`)
   const resp = await fetch(url, { ...fetchInit, headers })
   if (resp.status === 401) {
-    const refreshed = await supabase.auth.refreshSession().catch(() => null)
-    const freshToken = refreshed?.data?.session?.access_token
-    if (freshToken && freshToken !== activeSession.access_token) {
+    const freshToken = await getValidAccessToken(true)
+    if (freshToken && freshToken !== token) {
       headers.set('Authorization', `Bearer ${freshToken}`)
-      const retryResp = await fetch(url, { ...fetchInit, headers })
-      if (retryResp.status !== 401) return retryResp
+      return fetch(url, { ...fetchInit, headers })
     }
-    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
   }
   return resp
 }
