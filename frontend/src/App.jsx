@@ -573,6 +573,37 @@ function PassportDashboard({
     })
   )
   const [leaveRequests, setLeaveRequests] = useState([])
+  const [activityLogs, setActivityLogs] = useState([])
+  const recordActivityLog = useCallback(
+    (category, action, details = '') => {
+      const entry = {
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        actor: displayUserName || userName || normalizedUserEmail || userEmail || 'User',
+        actor_email: normalizedUserEmail || userEmail || '',
+        category: String(category || 'System'),
+        action: String(action || ''),
+        details: String(details || ''),
+      }
+      setActivityLogs((prev) => {
+        const next = [entry, ...prev].slice(0, 300)
+        upsertAppSetting('activity_logs', next).catch(() => {})
+        return next
+      })
+    },
+    [displayUserName, userName, normalizedUserEmail, userEmail]
+  )
+  const loadActivityLogs = useCallback(async () => {
+    try {
+      const saved = await fetchAppSetting('activity_logs')
+      if (Array.isArray(saved)) setActivityLogs(saved)
+    } catch {
+      // ignore load error
+    }
+  }, [])
+  useEffect(() => {
+    loadActivityLogs()
+  }, [loadActivityLogs])
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
   const parsePermissionTimeWindow = (raw) => {
     const upper = String(raw || '').toUpperCase().trim()
@@ -3859,6 +3890,12 @@ function PassportDashboard({
           {activeTab === 'flight_report' && (
             <FlightReportSection
               travelEvents={travelEvents}
+              visaRecords={visaRecords}
+              leaveRequests={leaveRequests}
+              isSuperAdmin={isSuperAdmin}
+              currentUserEmail={normalizedUserEmail || userEmail}
+              teamUsers={teamUsers}
+              activityLogs={activityLogs}
               acknowledgedFlightAlerts={acknowledgedFlightAlerts}
               onAcknowledgeFlightAlert={handleAcknowledgeFlightAlert}
               onDraftChange={setHasTicketDraft}
@@ -5235,6 +5272,11 @@ function PassportDashboard({
                     const nextList = [entry, ...leaveRequests]
                     setLeaveRequests(nextList)
                     await upsertAppSetting('leave_requests', nextList)
+                    recordActivityLog(
+                      'Attendance',
+                      `Submitted ${entry.type}`,
+                      `${entry.date}${entry.timeRange ? ` (${entry.timeRange})` : ''}${ruleTag ? ` [${ruleTag}]` : ''} — ${entry.reason}`
+                    )
                     apiFetch('/api/notifications/broadcast', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
@@ -5459,6 +5501,11 @@ function PassportDashboard({
                                 )
                                 setLeaveRequests(nextList)
                                 await upsertAppSetting('leave_requests', nextList).catch(() => {})
+                                recordActivityLog(
+                                  'Attendance',
+                                  `Approved ${req.type}`,
+                                  `${req.user_name} • ${req.date}`
+                                )
                                 apiFetch('/api/notifications/broadcast', {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },
@@ -5485,6 +5532,11 @@ function PassportDashboard({
                                 )
                                 setLeaveRequests(nextList)
                                 await upsertAppSetting('leave_requests', nextList).catch(() => {})
+                                recordActivityLog(
+                                  'Attendance',
+                                  `Rejected ${req.type}`,
+                                  `${req.user_name} • ${req.date}`
+                                )
                                 apiFetch('/api/notifications/broadcast', {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },

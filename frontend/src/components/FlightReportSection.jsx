@@ -16,15 +16,29 @@ import { apiFetch } from '../lib/supabase'
 
 export default function FlightReportSection({
   travelEvents = [],
+  visaRecords = [],
+  leaveRequests = [],
+  isSuperAdmin = false,
+  currentUserEmail = '',
+  teamUsers = [],
+  activityLogs = [],
   acknowledgedFlightAlerts = [],
   onAcknowledgeFlightAlert,
   onBack,
 }) {
+  const [reportCategory, setReportCategory] = useState('upcoming_flights')
   const [liveMap, setLiveMap] = useState({})
   const [isChecking, setIsChecking] = useState(false)
   const [filterMode, setFilterMode] = useState('ALL')
+  const [visaFilter, setVisaFilter] = useState('ALL')
+  const [attendanceFilter, setAttendanceFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('date_desc')
+
+  const todayDdmmyyyy = useMemo(() => {
+    const d = new Date()
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
+  }, [])
 
   const parseDateSortKey = (dStr, tStr = '') => {
     const parts = String(dStr || '').trim().split('/')
@@ -130,6 +144,10 @@ export default function FlightReportSection({
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const list = expandedFlights.filter((ev) => {
+      if (reportCategory === 'today_flights') {
+        const dtNorm = String(ev.travel_date || '').trim()
+        if (dtNorm !== todayDdmmyyyy) return false
+      }
       const live = liveMap[ev.id]
       if (filterMode === 'CHANGED' && !live?.changed) return false
       if (
@@ -179,7 +197,88 @@ export default function FlightReportSection({
         parseDateSortKey(a.travel_date, a.departure_time)
       )
     })
-  }, [expandedFlights, liveMap, filterMode, searchQuery, sortBy])
+  }, [expandedFlights, liveMap, filterMode, searchQuery, sortBy, reportCategory, todayDdmmyyyy])
+
+  const todayFlightsCount = useMemo(
+    () => expandedFlights.filter((ev) => String(ev.travel_date || '').trim() === todayDdmmyyyy).length,
+    [expandedFlights, todayDdmmyyyy]
+  )
+
+  const filteredAttendance = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const cleanEm = String(currentUserEmail || '').trim().toLowerCase()
+    return (leaveRequests || []).filter((r) => {
+      if (!isSuperAdmin && String(r.user_email || '').trim().toLowerCase() !== cleanEm) {
+        return false
+      }
+      if (attendanceFilter !== 'ALL' && r.status !== attendanceFilter) return false
+      if (!q) return true
+      return [r.user_name, r.user_email, r.type, r.date, r.timeRange, r.reason, r.rule_tag, r.status]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [leaveRequests, isSuperAdmin, currentUserEmail, attendanceFilter, searchQuery])
+
+  const filteredVisas = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return (visaRecords || []).filter((v) => {
+      const st = String(v.status || 'Application Received and In Review')
+      if (visaFilter !== 'ALL' && st !== visaFilter) return false
+      if (!q) return true
+      return [
+        v.application_number,
+        v.application_no,
+        v.customer_name,
+        v.vendor_name,
+        v.country,
+        v.visa_type,
+        v.passport_number,
+        v.status,
+        v.remarks,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [visaRecords, visaFilter, searchQuery])
+
+  const adminLogs = useMemo(() => {
+    if (!isSuperAdmin) return []
+    const q = searchQuery.trim().toLowerCase()
+    const combined = [
+      ...(activityLogs || []),
+      ...(leaveRequests || []).map((r) => ({
+        id: `lr-log-${r.id}`,
+        timestamp: r.reviewed_at || r.created_at || '',
+        actor: r.user_name || r.user_email || 'Staff',
+        category: 'Attendance',
+        action: `${r.type} (${String(r.status || 'pending').toUpperCase()})`,
+        details: `${String(r.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}${r.timeRange ? ` • ${r.timeRange}` : ''}${r.rule_tag ? ` [${r.rule_tag}]` : ''} — ${r.reason}`,
+      })),
+      ...(teamUsers || []).map((u) => ({
+        id: `usr-log-${u.email}`,
+        timestamp: u.updated_at || '',
+        actor: u.full_name || u.email,
+        category: 'Account',
+        action: u.approved === false ? 'Pending Admin Approval' : 'Active Account',
+        details: `${u.email} • Role: ${u.role === 'super_admin' ? 'Super Admin' : 'Staff'}`,
+      })),
+    ]
+      .filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx)
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+
+    if (!q) return combined
+    return combined.filter((l) =>
+      [l.actor, l.category, l.action, l.details, l.timestamp]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    )
+  }, [isSuperAdmin, activityLogs, leaveRequests, teamUsers, searchQuery])
 
   const handleOpenNewWindow = () => {
     const win = window.open('', '_blank', 'width=1100,height=750')
@@ -258,11 +357,12 @@ export default function FlightReportSection({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Flight Comparison &amp; Difference Report
+                Reports &amp; Records
               </h2>
             </div>
           </div>
 
+          {(reportCategory === 'today_flights' || reportCategory === 'upcoming_flights') && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -286,9 +386,35 @@ export default function FlightReportSection({
               <span>Open in New Window</span>
             </button>
           </div>
+          )}
+        </div>
+
+        {/* Report Category Tabs */}
+        <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
+          {[
+            { id: 'today_flights', label: `Today Flight Tickets (${todayFlightsCount})` },
+            { id: 'upcoming_flights', label: `Upcoming Flight Tickets (${counts.total})` },
+            { id: 'attendance', label: `Attendance Record (${filteredAttendance.length})` },
+            { id: 'visa', label: `Visa Reports (${(visaRecords || []).length})` },
+            ...(isSuperAdmin ? [{ id: 'logs', label: `Logs (${adminLogs.length})` }] : []),
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setReportCategory(tab.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                reportCategory === tab.id
+                  ? 'bg-[#2474E5] text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         <div className="mb-4 flex w-full flex-wrap items-center justify-end gap-2">
+            {(reportCategory === 'today_flights' || reportCategory === 'upcoming_flights') && (
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
@@ -302,6 +428,7 @@ export default function FlightReportSection({
               <option value="flight_asc">Sort: Flight No (A–Z)</option>
               <option value="status_changed">Sort: Changed First</option>
             </select>
+            )}
 
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -324,6 +451,8 @@ export default function FlightReportSection({
             </div>
           </div>
 
+        {(reportCategory === 'today_flights' || reportCategory === 'upcoming_flights') && (
+        <>
         {/* Compact Summary Filter Pills */}
         <div className="mb-4 flex flex-wrap items-center gap-2.5">
           <button
@@ -552,6 +681,218 @@ export default function FlightReportSection({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        </>
+        )}
+
+        {reportCategory === 'attendance' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {['ALL', 'pending', 'approved', 'rejected'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setAttendanceFilter(st)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize transition ${
+                    attendanceFilter === st
+                      ? 'border-[#2474E5] bg-[#2474E5] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {st === 'ALL' ? 'All Records' : st}
+                </button>
+              ))}
+            </div>
+            {filteredAttendance.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
+                No attendance / leave records found.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                    <tr>
+                      {isSuperAdmin && <th className="px-3.5 py-2.5">Staff</th>}
+                      <th className="px-3.5 py-2.5">Type</th>
+                      <th className="px-3.5 py-2.5">Date</th>
+                      <th className="px-3.5 py-2.5">Time Window</th>
+                      <th className="px-3.5 py-2.5">Rule</th>
+                      <th className="px-3.5 py-2.5">Reason</th>
+                      <th className="px-3.5 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {filteredAttendance.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50/70">
+                        {isSuperAdmin && (
+                          <td className="px-3.5 py-2.5 font-semibold text-slate-900">
+                            {r.user_name || r.user_email}
+                          </td>
+                        )}
+                        <td className="px-3.5 py-2.5 font-medium text-slate-800">{r.type}</td>
+                        <td className="px-3.5 py-2.5 text-slate-700">
+                          {String(r.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-600">{r.timeRange || '—'}</td>
+                        <td className="px-3.5 py-2.5">
+                          {r.rule_tag ? (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                r.rule_tag === 'LOP'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {r.rule_tag}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Within Limit</span>
+                          )}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-600">{r.reason}</td>
+                        <td className="px-3.5 py-2.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              r.status === 'approved'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : r.status === 'rejected'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {r.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {reportCategory === 'visa' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                'ALL',
+                'Application Received and In Review',
+                'Pending',
+                'Submitted to Embassy and Under Processing',
+                'Approved',
+                'Rejected',
+              ].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setVisaFilter(st)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    visaFilter === st
+                      ? 'border-[#2474E5] bg-[#2474E5] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {st === 'ALL' ? 'All Visas' : st}
+                </button>
+              ))}
+            </div>
+            {filteredVisas.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
+                No visa records found.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                    <tr>
+                      <th className="px-3.5 py-2.5">App No</th>
+                      <th className="px-3.5 py-2.5">Applicant</th>
+                      <th className="px-3.5 py-2.5">Country &amp; Type</th>
+                      <th className="px-3.5 py-2.5">Passport No</th>
+                      <th className="px-3.5 py-2.5">Status</th>
+                      <th className="px-3.5 py-2.5">Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {filteredVisas.map((v) => (
+                      <tr key={v.id} className="hover:bg-slate-50/70">
+                        <td className="px-3.5 py-2.5 font-mono font-semibold text-blue-700">
+                          {v.application_number || v.application_no || '—'}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-semibold text-slate-900">
+                          {v.customer_name || v.vendor_name || '—'}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-700">
+                          {[v.country, v.visa_type].filter(Boolean).join(' • ') || '—'}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-mono text-slate-600">
+                          {v.passport_number || '—'}
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold text-[#1D63C8]">
+                            {v.status || 'In Review'}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-600">{v.remarks || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {reportCategory === 'logs' && isSuperAdmin && (
+          <div className="space-y-3">
+            {adminLogs.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
+                No activity logs recorded yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                    <tr>
+                      <th className="px-3.5 py-2.5">Timestamp</th>
+                      <th className="px-3.5 py-2.5">User</th>
+                      <th className="px-3.5 py-2.5">Category</th>
+                      <th className="px-3.5 py-2.5">Action</th>
+                      <th className="px-3.5 py-2.5">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {adminLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50/70">
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-slate-500">
+                          {log.timestamp
+                            ? new Date(log.timestamp).toLocaleString('en-IN', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : '—'}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-semibold text-slate-900">
+                          {log.actor}
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                            {log.category}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2.5 font-medium text-slate-800">{log.action}</td>
+                        <td className="px-3.5 py-2.5 text-slate-600">{log.details || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </section>
