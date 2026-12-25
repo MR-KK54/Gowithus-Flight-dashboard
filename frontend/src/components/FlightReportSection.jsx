@@ -290,46 +290,46 @@ export default function FlightReportSection({
         action: u.approved === false ? 'Pending Admin Approval' : 'Active Account',
         details: `${u.email} • Role: ${u.role === 'super_admin' ? 'Super Admin' : 'Staff'}`,
       })),
-      ...(visaRecords || []).map((v) => ({
-        id: `visa-hist-${v.id}`,
-        timestamp: v.updated_at || v.created_at || '',
-        actor: v.updated_by || v.created_by || 'System / Staff',
-        category: 'Visa',
-        action: `Visa Status: ${v.status || 'In Review'}`,
-        details: `${v.customer_name || v.passenger_name || 'Customer'}${v.country ? ` (${v.country})` : ''}${v.visa_type ? ` • ${v.visa_type}` : ''}`,
-      })),
-      ...(travelEvents || []).map((t) => ({
-        id: `trv-hist-${t.id}`,
-        timestamp: t.updated_at || t.created_at || '',
-        actor: t.updated_by || t.created_by || 'System / Staff',
-        category: 'Air Ticket',
-        action: 'Saved Ticket',
-        details: `${t.passenger_name || 'Passenger'}${t.flight_number ? ` (${t.flight_number})` : ''}${t.travel_date ? ` • ${t.travel_date}` : ''}`,
-      })),
-      ...(hotelEvents || []).map((h) => ({
-        id: `htl-hist-${h.id}`,
-        timestamp: h.updated_at || h.created_at || '',
-        actor: h.updated_by || h.created_by || 'System / Staff',
-        category: 'Hotel',
-        action: 'Saved Hotel',
-        details: `${h.passenger_name || 'Guest'} • ${h.hotel_name || 'Hotel'}${h.check_in_date ? ` (${h.check_in_date})` : ''}`,
-      })),
-      ...(tourEvents || []).map((tr) => ({
-        id: `tour-hist-${tr.id}`,
-        timestamp: tr.updated_at || tr.created_at || '',
-        actor: tr.updated_by || tr.created_by || 'System / Staff',
-        category: 'Tour Calendar',
-        action: 'Saved Tour',
-        details: `${tr.passenger_name || 'Passenger'}${tr.destination ? ` • ${tr.destination}` : ''}${tr.travel_date ? ` (${tr.travel_date})` : ''}`,
-      })),
-      ...(records || []).map((c) => ({
-        id: `cust-hist-${c.id}`,
-        timestamp: c.updated_at || c.created_at || '',
-        actor: c.updated_by || c.created_by || 'System / Staff',
-        category: 'Customers',
-        action: 'Saved Customer',
-        details: `${[c.title, c.first_name, c.last_name].filter(Boolean).join(' ') || 'Customer'}${c.passport_number ? ` (${c.passport_number})` : ''}`,
-      })),
+      ...(visaRecords || [])
+        .filter((v) => v.updated_at || v.created_at)
+        .map((v) => ({
+          id: `visa-hist-${v.id}`,
+          timestamp: v.updated_at || v.created_at || '',
+          actor: v.updated_by || v.created_by || 'System / Staff',
+          category: 'Visa',
+          action: `Visa Status: ${v.status || 'In Review'}`,
+          details: `${v.customer_name || v.passenger_name || 'Customer'}${v.country ? ` (${v.country})` : ''}${v.visa_type ? ` • ${v.visa_type}` : ''}`,
+        })),
+      ...(travelEvents || [])
+        .filter((t) => t.updated_at || t.created_at)
+        .map((t) => ({
+          id: `trv-hist-${t.id}`,
+          timestamp: t.updated_at || t.created_at || '',
+          actor: t.updated_by || t.created_by || 'System / Staff',
+          category: 'Air Ticket',
+          action: 'Saved Ticket',
+          details: `${t.passenger_name || 'Passenger'}${t.flight_number ? ` (${t.flight_number})` : ''}${t.travel_date ? ` • ${t.travel_date}` : ''}`,
+        })),
+      ...(hotelEvents || [])
+        .filter((h) => h.updated_at || h.created_at)
+        .map((h) => ({
+          id: `htl-hist-${h.id}`,
+          timestamp: h.updated_at || h.created_at || '',
+          actor: h.updated_by || h.created_by || 'System / Staff',
+          category: 'Hotel',
+          action: 'Saved Hotel',
+          details: `${h.passenger_name || 'Guest'} • ${h.hotel_name || 'Hotel'}${h.check_in_date ? ` (${h.check_in_date})` : ''}`,
+        })),
+      ...(tourEvents || [])
+        .filter((tr) => tr.updated_at || tr.created_at)
+        .map((tr) => ({
+          id: `tour-hist-${tr.id}`,
+          timestamp: tr.updated_at || tr.created_at || '',
+          actor: tr.updated_by || tr.created_by || 'System / Staff',
+          category: 'Tour Calendar',
+          action: 'Saved Tour',
+          details: `${tr.passenger_name || 'Passenger'}${tr.destination ? ` • ${tr.destination}` : ''}${tr.travel_date ? ` (${tr.travel_date})` : ''}`,
+        })),
       ...(acknowledgedFlightAlerts || [])
         .filter((a) => a && typeof a === 'object' && a.at)
         .map((a, idx) => ({
