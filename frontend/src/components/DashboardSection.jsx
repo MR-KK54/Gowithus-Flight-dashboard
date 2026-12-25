@@ -450,11 +450,7 @@ export default function DashboardSection({
                   return (
                     <div
                       key={item.key}
-                      className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-xs transition ${
-                        isIssued
-                          ? 'border-emerald-200/80 bg-emerald-50/60'
-                          : 'border-slate-200/80 bg-slate-50/40'
-                      }`}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-200/80 bg-slate-50/40 px-3 py-2.5 text-xs transition"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
