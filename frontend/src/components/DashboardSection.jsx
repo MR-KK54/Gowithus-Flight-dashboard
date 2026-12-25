@@ -430,7 +430,7 @@ export default function DashboardSection({
                 No departures within the next 48 hours.
               </p>
             ) : (
-              <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+              <div className="max-h-72 space-y-2 overflow-y-auto">
                 {analytics.boardingPassAlerts.map((item) => {
                   const totalHrs = Math.floor(item.hoursLeft)
                   const days = Math.floor(totalHrs / 24)
@@ -450,13 +450,48 @@ export default function DashboardSection({
                   return (
                     <div
                       key={item.key}
-                      className={`flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs ${
-                        isIssued ? 'rounded-md bg-emerald-50/60 px-2' : ''
+                      className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-xs transition ${
+                        isIssued
+                          ? 'border-emerald-200/80 bg-emerald-50/60'
+                          : 'border-slate-200/80 bg-slate-50/40'
                       }`}
                     >
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-[13px] font-bold text-slate-900">
+                            {item.passenger_name || item.ev?.passenger_name || 'Passenger'}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              item.isInternational
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-sky-100 text-sky-700'
+                            }`}
+                          >
+                            {item.isInternational ? 'International' : 'Domestic'}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {item.leg}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                          {item.route && (
+                            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                              <MapPin className="h-3 w-3 text-slate-400" />
+                              {item.route}
+                            </span>
+                          )}
+                          <span>•</span>
+                          <span>
+                            {item.date}
+                            {item.time ? ` • ${item.time}` : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-col items-end gap-1">
                         <span
-                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             isIssued
                               ? 'bg-emerald-100 text-emerald-800'
                               : item.hoursLeft <= 48
@@ -464,38 +499,11 @@ export default function DashboardSection({
                                 : 'bg-slate-100 text-slate-700'
                           }`}
                         >
-                          <AlertTriangle className="h-3 w-3" />
+                          <AlertTriangle className="h-2.5 w-2.5" />
                           {countdownLabel}
                         </span>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                            item.isInternational
-                              ? 'bg-indigo-100 text-indigo-700'
-                              : 'bg-sky-100 text-sky-700'
-                          }`}
-                        >
-                          {item.isInternational ? 'International' : 'Domestic'}
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {item.passenger_name || item.ev?.passenger_name || 'Passenger'}
-                        </span>
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {item.leg}
-                        </span>
-                        {item.route && (
-                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                            <MapPin className="h-2.5 w-2.5" />
-                            {item.route}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                        <span>
-                          {item.date}
-                          {item.time ? ` • ${item.time}` : ''}
-                        </span>
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                          className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                             isIssued
                               ? 'border border-emerald-300 bg-emerald-100 text-emerald-800'
                               : stage === 'Pending'
