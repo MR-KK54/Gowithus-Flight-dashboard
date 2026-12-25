@@ -37,6 +37,9 @@ export default function FlightReportSection({
   const [filterMode, setFilterMode] = useState('ALL')
   const [visaFilter, setVisaFilter] = useState('ALL')
   const [attendanceFilter, setAttendanceFilter] = useState('ALL')
+  const [attendanceUserFilter, setAttendanceUserFilter] = useState('ALL')
+  const [attendanceMonthFilter, setAttendanceMonthFilter] = useState('ALL')
+  const [attendanceYearFilter, setAttendanceYearFilter] = useState('ALL')
   const [logUserFilter, setLogUserFilter] = useState('ALL')
   const [logModuleFilter, setLogModuleFilter] = useState('ALL')
   const [logSortBy, setLogSortBy] = useState('newest')
@@ -227,11 +230,44 @@ export default function FlightReportSection({
     [expandedFlights, todayDdmmyyyy]
   )
 
+  const attendanceFilterOptions = useMemo(() => {
+    const usersMap = new Map()
+    for (const u of teamUsers || []) {
+      const em = String(u.email || '').trim().toLowerCase()
+      if (em) usersMap.set(em, u.full_name || u.email)
+    }
+    for (const r of leaveRequests || []) {
+      const em = String(r.user_email || '').trim().toLowerCase()
+      if (em && !usersMap.has(em)) usersMap.set(em, r.user_name || r.user_email)
+    }
+    const years = new Set([String(new Date().getFullYear())])
+    for (const r of leaveRequests || []) {
+      const y = String(r.date || '').slice(0, 4)
+      if (/^\d{4}$/.test(y)) years.add(y)
+    }
+    return {
+      users: Array.from(usersMap.entries())
+        .map(([email, name]) => ({ email, name }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      years: Array.from(years).sort((a, b) => b.localeCompare(a)),
+    }
+  }, [teamUsers, leaveRequests])
+
   const filteredAttendance = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const cleanEm = String(currentUserEmail || '').trim().toLowerCase()
     return (leaveRequests || []).filter((r) => {
-      if (!isSuperAdmin && String(r.user_email || '').trim().toLowerCase() !== cleanEm) {
+      const rowEmail = String(r.user_email || '').trim().toLowerCase()
+      if (!isSuperAdmin && rowEmail !== cleanEm) {
+        return false
+      }
+      if (isSuperAdmin && attendanceUserFilter !== 'ALL' && rowEmail !== attendanceUserFilter) {
+        return false
+      }
+      if (attendanceYearFilter !== 'ALL' && String(r.date || '').slice(0, 4) !== attendanceYearFilter) {
+        return false
+      }
+      if (attendanceMonthFilter !== 'ALL' && String(r.date || '').slice(5, 7) !== attendanceMonthFilter) {
         return false
       }
       if (attendanceFilter !== 'ALL' && r.status !== attendanceFilter) return false
@@ -242,7 +278,42 @@ export default function FlightReportSection({
         .toLowerCase()
         .includes(q)
     })
-  }, [leaveRequests, isSuperAdmin, currentUserEmail, attendanceFilter, searchQuery])
+  }, [
+    leaveRequests,
+    isSuperAdmin,
+    currentUserEmail,
+    attendanceFilter,
+    attendanceUserFilter,
+    attendanceMonthFilter,
+    attendanceYearFilter,
+    searchQuery,
+  ])
+
+  const attendanceUserSummaries = useMemo(() => {
+    const byUser = new Map()
+    for (const r of filteredAttendance) {
+      if (r.status === 'rejected') continue
+      const em = String(r.user_email || '').trim().toLowerCase() || 'unknown'
+      const cur = byUser.get(em) || {
+        email: em,
+        name: r.user_name || r.user_email || 'Staff',
+        leaves: 0,
+        permissionHours: 0,
+        lopCount: 0,
+        halfDayCount: 0,
+      }
+      if (r.type === 'Permission') {
+        cur.permissionHours += Number(r.durationHours || 1) || 0
+      } else {
+        cur.leaves += 1
+      }
+      const tag = String(r.rule_tag || '').toUpperCase()
+      if (tag === 'LOP') cur.lopCount += 1
+      if (tag.includes('HALF')) cur.halfDayCount += 1
+      byUser.set(em, cur)
+    }
+    return Array.from(byUser.values()).sort((a, b) => a.name.localeCompare(b.name))
+  }, [filteredAttendance])
 
   const filteredVisas = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -825,7 +896,89 @@ export default function FlightReportSection({
                   {st === 'ALL' ? 'All Records' : st}
                 </button>
               ))}
+              {isSuperAdmin && (
+                <select
+                  value={attendanceUserFilter}
+                  onChange={(e) => setAttendanceUserFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+                >
+                  <option value="ALL">All Users</option>
+                  {attendanceFilterOptions.users.map((u) => (
+                    <option key={u.email} value={u.email}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                value={attendanceMonthFilter}
+                onChange={(e) => setAttendanceMonthFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+              >
+                <option value="ALL">All Months</option>
+                {[
+                  ['01', 'January'],
+                  ['02', 'February'],
+                  ['03', 'March'],
+                  ['04', 'April'],
+                  ['05', 'May'],
+                  ['06', 'June'],
+                  ['07', 'July'],
+                  ['08', 'August'],
+                  ['09', 'September'],
+                  ['10', 'October'],
+                  ['11', 'November'],
+                  ['12', 'December'],
+                ].map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={attendanceYearFilter}
+                onChange={(e) => setAttendanceYearFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-[#2474E5] focus:outline-none"
+              >
+                <option value="ALL">All Years</option>
+                {attendanceFilterOptions.years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
             </div>
+            {isSuperAdmin && attendanceUserSummaries.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {attendanceUserSummaries.map((sum) => (
+                  <div
+                    key={sum.email}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-slate-900">{sum.name}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {attendanceMonthFilter === 'ALL' ? 'All Months' : `Month ${attendanceMonthFilter}`} •{' '}
+                        {attendanceYearFilter === 'ALL' ? 'All Years' : attendanceYearFilter}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-[11px] font-semibold">
+                      <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[#1D63C8]">
+                        {sum.leaves} Leave{sum.leaves === 1 ? '' : 's'}
+                      </span>
+                      <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-slate-700">
+                        {sum.permissionHours}h Perm
+                      </span>
+                      {(sum.lopCount > 0 || sum.halfDayCount > 0) && (
+                        <span className="rounded-md bg-red-50 px-2 py-0.5 text-red-700">
+                          {sum.lopCount} LOP / {sum.halfDayCount} Half
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {filteredAttendance.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
                 No attendance / leave records found.
