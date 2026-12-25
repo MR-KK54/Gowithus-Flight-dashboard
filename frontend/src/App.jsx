@@ -600,7 +600,7 @@ function PassportDashboard({
     const hrs = Math.round(((m2 - m1) / 60) * 100) / 100
     return {
       valid: true,
-      formatted: `${fmt(matches[0])} - ${fmt(matches[1])} IST`,
+      formatted: `${fmt(matches[0])} - ${fmt(matches[1])}`,
       hours: hrs,
     }
   }
@@ -615,13 +615,6 @@ function PassportDashboard({
     // Auto-append " - " after first AM/PM if user hasn't typed separator yet
     if (/^\s*\d{1,2}(?::\d{2})?\s+(?:AM|PM)$/.test(val)) {
       return `${val.trim()} - `
-    }
-    // Auto-append " IST" once second AM/PM is typed
-    const twoTimes = /^(\s*\d{1,2}(?::\d{2})?\s+(?:AM|PM)\s*-\s*\d{1,2}(?::\d{2})?\s+(?:AM|PM))$/.exec(
-      val
-    )
-    if (twoTimes) {
-      return `${twoTimes[1].trim()} IST`
     }
     return val
   }
@@ -2801,11 +2794,11 @@ function PassportDashboard({
                 setIsNotificationOpen(false)
                 setIsLeaveModalOpen(true)
               }}
-              title="Leave Request & Permission"
+              title="Time Off"
               className="group relative inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700/70 hover:text-white"
             >
               <CalendarClock className="h-3.5 w-3.5 text-slate-300 transition group-hover:text-white" />
-              <span className="hidden sm:inline">Leave &amp; Permission</span>
+              <span className="hidden sm:inline">Time Off</span>
               {isSuperAdmin && leaveRequests.filter((r) => r.status === 'pending').length > 0 && (
                 <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white shadow-xs">
                   {leaveRequests.filter((r) => r.status === 'pending').length}
@@ -5108,13 +5101,8 @@ function PassportDashboard({
                 </div>
                 <div>
                   <h2 className="text-sm font-bold tracking-tight text-white">
-                    Leave Request &amp; Permission
+                    Time Off
                   </h2>
-                  <p className="text-[11px] text-slate-300">
-                    {isSuperAdmin
-                      ? 'Review and approve staff leave & permission requests'
-                      : 'Submit leave or permission and track your monthly allowance'}
-                  </p>
                 </div>
               </div>
               <button
@@ -5210,7 +5198,7 @@ function PassportDashboard({
                         : null
                     if (leaveDraft.type === 'Permission' && !parsedTime?.valid) {
                       showToast(
-                        'Please enter a valid time window like 10:00 AM - 7:00 PM IST.',
+                        'Please enter a valid time window like 10:00 AM - 7:00 PM.',
                         'error'
                       )
                       setIsSavingLeave(false)
@@ -5310,7 +5298,7 @@ function PassportDashboard({
                     <div>
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-slate-700">
-                          Time Window (IST)
+                          Time Window
                         </span>
                         {parsed.valid && (
                           <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#1D63C8]">
@@ -5344,7 +5332,7 @@ function PassportDashboard({
                             }))
                           }
                         }}
-                        placeholder="10:00 AM - 7:00 PM IST"
+                        placeholder="10:00 AM - 7:00 PM"
                         className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium uppercase text-slate-900 outline-none focus:border-[#2474E5]"
                       />
                     </div>
