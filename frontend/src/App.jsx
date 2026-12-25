@@ -700,13 +700,102 @@ function PassportDashboard({
     loadLeaveRequests()
   }, [loadLeaveRequests])
 
+  const broadcastWorkspaceUpdate = useCallback((type = 'workspace_updated') => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('gowithus_notifications_v1')
+        ch.postMessage({ type, ts: Date.now() })
+        ch.close()
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+    apiFetch('/api/notifications/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type }),
+    }).catch(() => {})
+  }, [])
+
+  const isSyncingWorkspaceRef = useRef(false)
+  const syncWorkspaceFromServer = useCallback(async () => {
+    if (!isSupabaseConfigured || isSyncingWorkspaceRef.current) return
+    isSyncingWorkspaceRef.current = true
+    try {
+      await Promise.all([
+        fetchPassportRecords()
+          .then((remote) => {
+            if (Array.isArray(remote) && remote.length > 0) {
+              setConfirmedRecords((prev) => {
+                const localById = new Map(prev.map((p) => [p.id, p]))
+                return remote.map((r) => {
+                  const local = localById.get(r.id)
+                  if (!local) return r
+                  return {
+                    ...r,
+                    passport_preview: r.passport_preview || local.passport_preview || '',
+                    passport_photo: r.passport_photo || local.passport_photo || '',
+                    photo_name: r.photo_name || local.photo_name || '',
+                  }
+                })
+              })
+            }
+          })
+          .catch(() => {}),
+        fetchTravelEvents()
+          .then((remote) => {
+            if (Array.isArray(remote)) setTravelEvents(remote)
+          })
+          .catch(() => {}),
+        fetchVisaRecords()
+          .then((remote) => {
+            if (Array.isArray(remote)) setVisaRecords(remote)
+          })
+          .catch(() => {}),
+        fetchTourEvents()
+          .then((remote) => {
+            if (Array.isArray(remote)) setTourEvents(remote)
+          })
+          .catch(() => {}),
+        fetchHotelEvents()
+          .then((remote) => {
+            if (Array.isArray(remote)) setHotelEvents(remote)
+          })
+          .catch(() => {}),
+        fetchAppSetting('boarding_stages')
+          .then((val) => {
+            if (val && typeof val === 'object') {
+              setBoardingStages((prev) => ({ ...prev, ...val }))
+            }
+          })
+          .catch(() => {}),
+        fetchAppSetting('company_profile')
+          .then((val) => {
+            if (val && typeof val === 'object') {
+              setCompanyProfile((prev) => ({ ...prev, ...val }))
+            }
+          })
+          .catch(() => {}),
+        fetchAppSetting('acknowledged_flight_alerts')
+          .then((val) => {
+            if (Array.isArray(val)) setAcknowledgedFlightAlerts(val)
+          })
+          .catch(() => {}),
+        loadLeaveRequests(),
+        loadActivityLogs(),
+      ])
+    } finally {
+      isSyncingWorkspaceRef.current = false
+    }
+  }, [loadLeaveRequests, loadActivityLogs])
+
   useEffect(() => {
     let es = null
     try {
       es = new EventSource(getApiUrl('/api/notifications/stream'))
       es.onmessage = () => {
         if (isSuperAdmin) loadTeamUsers({ silent: true })
-        loadLeaveRequests()
+        syncWorkspaceFromServer()
       }
     } catch {
       // Ignore SSE unsupported environment
@@ -718,7 +807,7 @@ function PassportDashboard({
         bc = new BroadcastChannel('gowithus_notifications_v1')
         bc.onmessage = () => {
           if (isSuperAdmin) loadTeamUsers({ silent: true })
-          loadLeaveRequests()
+          syncWorkspaceFromServer()
         }
       }
     } catch {
@@ -727,7 +816,7 @@ function PassportDashboard({
 
     const onFocus = () => {
       if (isSuperAdmin) loadTeamUsers({ silent: true })
-      loadLeaveRequests()
+      syncWorkspaceFromServer()
     }
     window.addEventListener('focus', onFocus)
 
@@ -736,7 +825,7 @@ function PassportDashboard({
       if (bc) bc.close()
       window.removeEventListener('focus', onFocus)
     }
-  }, [isSuperAdmin, loadTeamUsers, loadLeaveRequests])
+  }, [isSuperAdmin, loadTeamUsers, syncWorkspaceFromServer])
   const [selfEditDraft, setSelfEditDraft] = useState({
     email: '',
     given_name: '',
@@ -1177,7 +1266,7 @@ function PassportDashboard({
     fetchAppSetting('boarding_stages')
       .then((val) => {
         if (!cancelled && val && typeof val === 'object') {
-          setBoardingStages((prev) => ({ ...val, ...prev }))
+          setBoardingStages((prev) => ({ ...prev, ...val }))
         }
       })
       .catch(() => {})
@@ -3879,9 +3968,12 @@ function PassportDashboard({
               onChangeStage={(legKey, newStage) => {
                 setBoardingStages((prev) => {
                   const next = { ...prev, [legKey]: newStage }
-                  upsertAppSetting('boarding_stages', next).catch(() => {})
+                  upsertAppSetting('boarding_stages', next)
+                    .then(() => broadcastWorkspaceUpdate('boarding_stages'))
+                    .catch(() => {})
                   return next
                 })
+                recordActivityLog('Boarding Pass', 'Updated Stage', `${legKey} → ${newStage}`)
               }}
               onBack={() => setActiveTab('dashboard')}
             />
