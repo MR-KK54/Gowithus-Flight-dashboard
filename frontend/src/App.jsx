@@ -4040,6 +4040,8 @@ function PassportDashboard({
               travelEvents={travelEvents}
               visaRecords={visaRecords}
               hotelEvents={hotelEvents}
+              tourEvents={tourEvents}
+              records={confirmedRecords}
               onViewHotel={() => setActiveTab('hotel')}
               leaveRequests={leaveRequests}
               isSuperAdmin={isSuperAdmin}

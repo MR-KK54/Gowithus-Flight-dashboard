@@ -17,6 +17,9 @@ import { apiFetch } from '../lib/supabase'
 export default function FlightReportSection({
   travelEvents = [],
   visaRecords = [],
+  hotelEvents = [],
+  tourEvents = [],
+  records = [],
   leaveRequests = [],
   isSuperAdmin = false,
   currentUserEmail = '',
@@ -261,32 +264,99 @@ export default function FlightReportSection({
     })
   }, [visaRecords, visaFilter, searchQuery])
 
-  const adminLogs = useMemo(() => {
+  const allAdminLogs = useMemo(() => {
     if (!isSuperAdmin) return []
-    const q = searchQuery.trim().toLowerCase()
     const combined = [
       ...(activityLogs || []),
       ...(leaveRequests || []).map((r) => ({
         id: `lr-log-${r.id}`,
         timestamp: r.reviewed_at || r.created_at || '',
         actor: r.user_name || r.user_email || 'Staff',
+        actor_email: r.user_email || '',
         category: 'Attendance',
         action: `${r.type} (${String(r.status || 'pending').toUpperCase()})`,
         details: `${String(r.date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3-$2-$1')}${r.timeRange ? ` • ${r.timeRange}` : ''}${r.rule_tag ? ` [${r.rule_tag}]` : ''} — ${r.reason}`,
       })),
       ...(teamUsers || []).map((u) => ({
         id: `usr-log-${u.email}`,
-        timestamp: u.updated_at || '',
+        timestamp: u.updated_at || u.created_at || '',
         actor: u.full_name || u.email,
+        actor_email: u.email || '',
         category: 'Account',
         action: u.approved === false ? 'Pending Admin Approval' : 'Active Account',
         details: `${u.email} • Role: ${u.role === 'super_admin' ? 'Super Admin' : 'Staff'}`,
       })),
+      ...(visaRecords || []).map((v) => ({
+        id: `visa-hist-${v.id}`,
+        timestamp: v.updated_at || v.created_at || '',
+        actor: v.updated_by || v.created_by || 'System / Staff',
+        category: 'Visa',
+        action: `Visa Status: ${v.status || 'In Review'}`,
+        details: `${v.customer_name || v.passenger_name || 'Customer'}${v.country ? ` (${v.country})` : ''}${v.visa_type ? ` • ${v.visa_type}` : ''}`,
+      })),
+      ...(travelEvents || []).map((t) => ({
+        id: `trv-hist-${t.id}`,
+        timestamp: t.updated_at || t.created_at || '',
+        actor: t.updated_by || t.created_by || 'System / Staff',
+        category: 'Air Ticket',
+        action: 'Saved Ticket',
+        details: `${t.passenger_name || 'Passenger'}${t.flight_number ? ` (${t.flight_number})` : ''}${t.travel_date ? ` • ${t.travel_date}` : ''}`,
+      })),
+      ...(hotelEvents || []).map((h) => ({
+        id: `htl-hist-${h.id}`,
+        timestamp: h.updated_at || h.created_at || '',
+        actor: h.updated_by || h.created_by || 'System / Staff',
+        category: 'Hotel',
+        action: 'Saved Hotel',
+        details: `${h.passenger_name || 'Guest'} • ${h.hotel_name || 'Hotel'}${h.check_in_date ? ` (${h.check_in_date})` : ''}`,
+      })),
+      ...(tourEvents || []).map((tr) => ({
+        id: `tour-hist-${tr.id}`,
+        timestamp: tr.updated_at || tr.created_at || '',
+        actor: tr.updated_by || tr.created_by || 'System / Staff',
+        category: 'Tour Calendar',
+        action: 'Saved Tour',
+        details: `${tr.passenger_name || 'Passenger'}${tr.destination ? ` • ${tr.destination}` : ''}${tr.travel_date ? ` (${tr.travel_date})` : ''}`,
+      })),
+      ...(records || []).map((c) => ({
+        id: `cust-hist-${c.id}`,
+        timestamp: c.updated_at || c.created_at || '',
+        actor: c.updated_by || c.created_by || 'System / Staff',
+        category: 'Customers',
+        action: 'Saved Customer',
+        details: `${[c.title, c.first_name, c.last_name].filter(Boolean).join(' ') || 'Customer'}${c.passport_number ? ` (${c.passport_number})` : ''}`,
+      })),
+      ...(acknowledgedFlightAlerts || [])
+        .filter((a) => a && typeof a === 'object' && a.at)
+        .map((a, idx) => ({
+          id: `ack-hist-${a.key || idx}`,
+          timestamp: a.at || '',
+          actor: a.by || 'Staff',
+          category: 'Air Ticket',
+          action: 'Acknowledged Time Change',
+          details: String(a.key || '').split(':').slice(1).join(':') || a.key || '',
+        })),
     ]
       .filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx)
       .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
 
-    const filteredBySelect = combined.filter((l) => {
+    return combined
+  }, [
+    isSuperAdmin,
+    activityLogs,
+    leaveRequests,
+    teamUsers,
+    visaRecords,
+    travelEvents,
+    hotelEvents,
+    tourEvents,
+    records,
+    acknowledgedFlightAlerts,
+  ])
+
+  const adminLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const filteredBySelect = allAdminLogs.filter((l) => {
       if (logUserFilter !== 'ALL' && (l.actor || '') !== logUserFilter) return false
       if (logModuleFilter !== 'ALL' && (l.category || '') !== logModuleFilter) return false
       return true
@@ -300,21 +370,17 @@ export default function FlightReportSection({
         .toLowerCase()
         .includes(q)
     )
-  }, [isSuperAdmin, activityLogs, leaveRequests, teamUsers, searchQuery, logUserFilter, logModuleFilter])
+  }, [allAdminLogs, searchQuery, logUserFilter, logModuleFilter])
 
   const logFilterOptions = useMemo(() => {
     const users = Array.from(
-      new Set((activityLogs || []).map((l) => l.actor).filter(Boolean))
+      new Set(allAdminLogs.map((l) => l.actor).filter(Boolean))
     ).sort()
     const modules = Array.from(
-      new Set([
-        ...(activityLogs || []).map((l) => l.category).filter(Boolean),
-        'Attendance',
-        'Account',
-      ])
+      new Set(allAdminLogs.map((l) => l.category).filter(Boolean))
     ).sort()
     return { users, modules }
-  }, [activityLogs])
+  }, [allAdminLogs])
 
   const handleOpenNewWindow = () => {
     const win = window.open('', '_blank', 'width=1100,height=750')
