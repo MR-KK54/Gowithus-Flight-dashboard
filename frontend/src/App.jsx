@@ -574,38 +574,41 @@ function PassportDashboard({
   )
   const [leaveRequests, setLeaveRequests] = useState([])
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
-  const PERMISSION_TIME_SLOTS = [
-    { label: '09:00 AM', mins: 540 },
-    { label: '09:30 AM', mins: 570 },
-    { label: '10:00 AM', mins: 600 },
-    { label: '10:30 AM', mins: 630 },
-    { label: '11:00 AM', mins: 660 },
-    { label: '11:30 AM', mins: 690 },
-    { label: '12:00 PM', mins: 720 },
-    { label: '12:30 PM', mins: 750 },
-    { label: '01:00 PM', mins: 780 },
-    { label: '01:30 PM', mins: 810 },
-    { label: '02:00 PM', mins: 840 },
-    { label: '02:30 PM', mins: 870 },
-    { label: '03:00 PM', mins: 900 },
-    { label: '03:30 PM', mins: 930 },
-    { label: '04:00 PM', mins: 960 },
-    { label: '04:30 PM', mins: 990 },
-    { label: '05:00 PM', mins: 1020 },
-    { label: '05:30 PM', mins: 1050 },
-    { label: '06:00 PM', mins: 1080 },
-    { label: '06:30 PM', mins: 1110 },
-    { label: '07:00 PM', mins: 1140 },
-    { label: '07:30 PM', mins: 1170 },
-    { label: '08:00 PM', mins: 1200 },
-  ]
+  const parsePermissionTimeWindow = (raw) => {
+    const upper = String(raw || '').toUpperCase().trim()
+    const matches = Array.from(
+      upper.matchAll(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/g)
+    )
+    if (matches.length < 2) {
+      return { valid: false, formatted: upper, hours: 0 }
+    }
+    const toMins = (m) => {
+      let hr = Number(m[1])
+      const min = Number(m[2] || 0)
+      const mer = m[3]
+      if (hr < 1 || hr > 12 || min < 0 || min > 59) return null
+      if (mer === 'AM' && hr === 12) hr = 0
+      if (mer === 'PM' && hr !== 12) hr += 12
+      return hr * 60 + min
+    }
+    const fmt = (m) => `${Number(m[1])}:${String(Number(m[2] || 0)).padStart(2, '0')} ${m[3]}`
+    const m1 = toMins(matches[0])
+    const m2 = toMins(matches[1])
+    if (m1 === null || m2 === null || m2 <= m1) {
+      return { valid: false, formatted: upper, hours: 0 }
+    }
+    const hrs = Math.round(((m2 - m1) / 60) * 100) / 100
+    return {
+      valid: true,
+      formatted: `${fmt(matches[0])} - ${fmt(matches[1])} IST`,
+      hours: hrs,
+    }
+  }
   const [leaveDraft, setLeaveDraft] = useState({
     type: 'Leave Request',
     date: '',
-    fromTime: '10:00 AM',
-    toTime: '12:00 PM',
     durationHours: '2',
-    timeRange: '10:00 AM - 12:00 PM',
+    timeRange: '10:00 AM - 12:00 PM IST',
     reason: '',
   })
   const getMonthlyLeaveStats = (emailVal, dateVal, excludeId = '') => {
@@ -5182,24 +5185,34 @@ function PassportDashboard({
                   setIsSavingLeave(true)
                   try {
                     const submitterEmail = normalizedUserEmail || userEmail
+                    const parsedTime =
+                      leaveDraft.type === 'Permission'
+                        ? parsePermissionTimeWindow(leaveDraft.timeRange)
+                        : null
+                    if (leaveDraft.type === 'Permission' && !parsedTime?.valid) {
+                      showToast(
+                        'Please enter a valid time window like 10:00 AM - 7:00 PM IST.',
+                        'error'
+                      )
+                      setIsSavingLeave(false)
+                      return
+                    }
+                    const effectiveHours =
+                      leaveDraft.type === 'Permission' ? parsedTime.hours : 0
                     const ruleTag = computeLeaveRuleTag(
                       submitterEmail,
                       leaveDraft.type,
                       leaveDraft.date.trim(),
-                      leaveDraft.durationHours
+                      effectiveHours
                     )
                     const entry = {
                       id: `lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                       type: leaveDraft.type,
                       date: leaveDraft.date.trim(),
                       durationHours:
-                        leaveDraft.type === 'Permission'
-                          ? Number(leaveDraft.durationHours || 2)
-                          : undefined,
+                        leaveDraft.type === 'Permission' ? effectiveHours : undefined,
                       timeRange:
-                        leaveDraft.type === 'Permission'
-                          ? `${leaveDraft.fromTime} - ${leaveDraft.toTime}`
-                          : '',
+                        leaveDraft.type === 'Permission' ? parsedTime.formatted : '',
                       rule_tag: ruleTag,
                       reason: leaveDraft.reason.trim(),
                       user_email: submitterEmail,
@@ -5218,10 +5231,8 @@ function PassportDashboard({
                     setLeaveDraft({
                       type: 'Leave Request',
                       date: '',
-                      fromTime: '10:00 AM',
-                      toTime: '12:00 PM',
                       durationHours: '2',
-                      timeRange: '10:00 AM - 12:00 PM',
+                      timeRange: '10:00 AM - 12:00 PM IST',
                       reason: '',
                     })
                     showToast(
@@ -5275,85 +5286,49 @@ function PassportDashboard({
                   </label>
                 </div>
                 {leaveDraft.type === 'Permission' && (() => {
-                  const fromSlot =
-                    PERMISSION_TIME_SLOTS.find((s) => s.label === leaveDraft.fromTime) ||
-                    PERMISSION_TIME_SLOTS[2]
-                  const validToSlots = PERMISSION_TIME_SLOTS.filter((s) => s.mins > fromSlot.mins)
+                  const parsed = parsePermissionTimeWindow(leaveDraft.timeRange)
                   return (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          From Time
-                          <select
-                            value={leaveDraft.fromTime}
-                            onChange={(e) => {
-                              const nextFrom = e.target.value
-                              const fSlot = PERMISSION_TIME_SLOTS.find((s) => s.label === nextFrom)
-                              const currentTo = PERMISSION_TIME_SLOTS.find(
-                                (s) => s.label === leaveDraft.toTime
-                              )
-                              const nextToSlot =
-                                currentTo && fSlot && currentTo.mins > fSlot.mins
-                                  ? currentTo
-                                  : PERMISSION_TIME_SLOTS.find(
-                                      (s) => fSlot && s.mins > fSlot.mins
-                                    ) || PERMISSION_TIME_SLOTS[PERMISSION_TIME_SLOTS.length - 1]
-                              const hrs =
-                                fSlot && nextToSlot
-                                  ? Math.max(0.5, (nextToSlot.mins - fSlot.mins) / 60)
-                                  : 1
-                              setLeaveDraft((prev) => ({
-                                ...prev,
-                                fromTime: nextFrom,
-                                toTime: nextToSlot.label,
-                                durationHours: String(hrs),
-                                timeRange: `${nextFrom} - ${nextToSlot.label}`,
-                              }))
-                            }}
-                            className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
-                          >
-                            {PERMISSION_TIME_SLOTS.slice(0, -1).map((s) => (
-                              <option key={s.label} value={s.label}>
-                                {s.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          To Time
-                          <select
-                            value={leaveDraft.toTime}
-                            onChange={(e) => {
-                              const nextTo = e.target.value
-                              const tSlot = PERMISSION_TIME_SLOTS.find((s) => s.label === nextTo)
-                              const hrs =
-                                fromSlot && tSlot
-                                  ? Math.max(0.5, (tSlot.mins - fromSlot.mins) / 60)
-                                  : 1
-                              setLeaveDraft((prev) => ({
-                                ...prev,
-                                toTime: nextTo,
-                                durationHours: String(hrs),
-                                timeRange: `${prev.fromTime} - ${nextTo}`,
-                              }))
-                            }}
-                            className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
-                          >
-                            {validToSlots.map((s) => (
-                              <option key={s.label} value={s.label}>
-                                {s.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                      <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px]">
-                        <span className="font-medium text-slate-600">Selected Time Window</span>
-                        <span className="font-bold text-slate-900">
-                          {leaveDraft.fromTime} - {leaveDraft.toTime} ({leaveDraft.durationHours}{' '}
-                          {Number(leaveDraft.durationHours) === 1 ? 'hr' : 'hrs'})
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Time Window (IST)
                         </span>
+                        {parsed.valid ? (
+                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#1D63C8]">
+                            {parsed.hours} {parsed.hours === 1 ? 'hr' : 'hrs'}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-medium text-slate-400">
+                            Format: 10:00 AM - 7:00 PM IST
+                          </span>
+                        )}
                       </div>
+                      <input
+                        type="text"
+                        required
+                        value={leaveDraft.timeRange}
+                        onChange={(e) => {
+                          const upperVal = e.target.value.toUpperCase()
+                          const res = parsePermissionTimeWindow(upperVal)
+                          setLeaveDraft((prev) => ({
+                            ...prev,
+                            timeRange: upperVal,
+                            durationHours: res.valid ? String(res.hours) : prev.durationHours,
+                          }))
+                        }}
+                        onBlur={() => {
+                          const res = parsePermissionTimeWindow(leaveDraft.timeRange)
+                          if (res.valid) {
+                            setLeaveDraft((prev) => ({
+                              ...prev,
+                              timeRange: res.formatted,
+                              durationHours: String(res.hours),
+                            }))
+                          }
+                        }}
+                        placeholder="10:00 AM - 7:00 PM IST"
+                        className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium uppercase text-slate-900 outline-none focus:border-[#2474E5]"
+                      />
                     </div>
                   )
                 })()}
