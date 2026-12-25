@@ -2335,7 +2335,7 @@ function PassportDashboard({
         }
       }
     }
-    if (!isSuperAdmin && canAccessModule('boarding_pass')) {
+    if (canAccessModule('boarding_pass')) {
       const nowMs = Date.now()
       const horizonMs = nowMs + 48 * 3600 * 1000
       const todayKey = new Date().toISOString().slice(0, 10)
@@ -2371,7 +2371,7 @@ function PassportDashboard({
         !dismissedNotifIds.includes(item.id)
     )
   })()
-  const visibleFlightAlerts = isSuperAdmin ? [] : flightAlerts
+  const visibleFlightAlerts = flightAlerts
   const unreadNotificationCount =
     visibleFlightAlerts.filter((a) => !readNotifIds.includes(a.key)).length +
     notifyItems.filter((item) => !readNotifIds.includes(item.id)).length
@@ -2437,7 +2437,7 @@ function PassportDashboard({
       return undefined
     }
     const allBoxItems = [
-      ...(!isSuperAdmin && userSettingsPrefs.showFlightNotifications !== false
+      ...(userSettingsPrefs.showFlightNotifications !== false
         ? visibleFlightAlerts.map((a) => ({
             id: a.key,
             moduleLabel: 'Air Ticket',
