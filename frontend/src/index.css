@@ -2,13 +2,23 @@
 
 @layer base {
   html,
-  body {
+  body,
+  .overflow-x-auto:has(table),
+  .overflow-y-auto:has(table),
+  .overflow-auto:has(table),
+  table,
+  table * {
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
 
   html::-webkit-scrollbar,
-  body::-webkit-scrollbar {
+  body::-webkit-scrollbar,
+  .overflow-x-auto:has(table)::-webkit-scrollbar,
+  .overflow-y-auto:has(table)::-webkit-scrollbar,
+  .overflow-auto:has(table)::-webkit-scrollbar,
+  table::-webkit-scrollbar,
+  table *::-webkit-scrollbar {
     display: none;
   }
 
