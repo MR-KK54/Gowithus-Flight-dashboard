@@ -958,57 +958,6 @@ export default function VisaSection({
             <button
               type="button"
               onClick={() => {
-                const liveIdx = (visas || []).findIndex((item) => item.id === liveVisa.id)
-                const liveAppNo =
-                  formatGwuAppNumber(liveVisa.application_number) ||
-                  generateGwuAppNumber(
-                    liveVisa.group_name || liveVisa.customer_name,
-                    (visas || []).slice(0, liveIdx >= 0 ? liveIdx : 0)
-                  )
-                setEmailPreviewData({
-                  applicationNumber: liveAppNo,
-                  vendorName: liveVisa.vendor_name || liveVisa.group_name || '',
-                  titleName: liveVisa.group_name || liveVisa.customer_name,
-                  email: liveVisa.customer_email,
-                  country: liveVisa.country,
-                  visaType: liveVisa.visa_type,
-                  passportNumber: liveVisa.passport_number,
-                  status: liveVisa.status,
-                  remarks: liveVisa.remarks || '',
-                  issueDate: liveVisa.issue_date,
-                  expiryDate: liveVisa.expiry_date,
-                  stageComment:
-                    (liveVisa.notes || '').trim() ||
-                    STAGE_PRESET_COMMENTS[liveVisa.status] ||
-                    '',
-                  members: resolvedViewingMembers,
-                })
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
-            >
-              <Mail className="h-3.5 w-3.5" />
-              <span>Preview Email</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyCustomerMessage}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              {copiedUpdate ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Copied Customer Update!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy Customer Update</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setViewingVisa(null)
                 startEdit(liveVisa)
               }}
@@ -1043,11 +992,6 @@ export default function VisaSection({
                 <h2 className="text-lg font-bold text-slate-900">
                   {liveVisa.customer_name}
                 </h2>
-                <p className="text-xs text-slate-500">
-                  {liveVisa.application_number ? `App No: ${liveVisa.application_number} • ` : ''}
-                  Business-to-Customer Visa Tracking • Passport: {liveVisa.passport_number || '—'}
-                  {liveVisa.customer_email ? ` • ${liveVisa.customer_email}` : ''}
-                </p>
               </div>
             </div>
 
