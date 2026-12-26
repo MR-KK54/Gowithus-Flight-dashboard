@@ -1091,11 +1091,46 @@ export async function fetchVisaRecords() {
     .select('*')
     .order('created_at', { ascending: true })
   if (error) throw error
-  return data || []
+  return (data || []).map((r) => {
+    const hist = Array.isArray(r.stage_history) ? r.stage_history : []
+    const lastMeta = [...hist].reverse().find((h) => h && typeof h === 'object') || {}
+    return {
+      ...r,
+      group_members: Array.isArray(r.group_members) && r.group_members.length > 0
+        ? r.group_members
+        : Array.isArray(lastMeta._group_members)
+          ? lastMeta._group_members
+          : [],
+      group_name: r.group_name || lastMeta._group_name || '',
+      vendor_name: r.vendor_name || lastMeta._vendor_name || '',
+      application_number: r.application_number || lastMeta._application_number || '',
+      remarks: r.remarks || lastMeta._remarks || '',
+      submission_date: r.submission_date || lastMeta._submission_date || '',
+      created_by: r.created_by || lastMeta._created_by || '',
+      updated_by: r.updated_by || lastMeta._updated_by || lastMeta.updated_by || '',
+    }
+  })
 }
 
 export async function upsertVisaRecord(v) {
   if (!supabase) return v
+  const hist = Array.isArray(v.stage_history) ? [...v.stage_history] : []
+  if (hist.length > 0) {
+    const last = hist[hist.length - 1] || {}
+    hist[hist.length - 1] = {
+      ...last,
+      ...(Array.isArray(v.group_members) && v.group_members.length > 0
+        ? { _group_members: v.group_members }
+        : {}),
+      ...(v.group_name ? { _group_name: v.group_name } : {}),
+      ...(v.vendor_name ? { _vendor_name: v.vendor_name } : {}),
+      ...(v.application_number ? { _application_number: v.application_number } : {}),
+      ...(v.remarks ? { _remarks: v.remarks } : {}),
+      ...(v.submission_date ? { _submission_date: v.submission_date } : {}),
+      ...(v.created_by ? { _created_by: v.created_by } : {}),
+      ...(v.updated_by ? { _updated_by: v.updated_by } : {}),
+    }
+  }
   const row = {
     id: String(v.id),
     customer_name: v.customer_name || '',
@@ -1107,7 +1142,7 @@ export async function upsertVisaRecord(v) {
     issue_date: v.issue_date || '',
     expiry_date: v.expiry_date || '',
     status: v.status || 'Applied',
-    stage_history: Array.isArray(v.stage_history) ? v.stage_history : [],
+    stage_history: hist,
     notes: v.notes || '',
   }
   const { data, error } = await supabase
