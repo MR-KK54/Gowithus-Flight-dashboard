@@ -1690,11 +1690,6 @@ export default function VisaSection({
                           <span className="font-bold">
                             {v.customer_name}
                           </span>
-                          {isGroupRow && (
-                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
-                              Group ({rowMembers.length})
-                            </span>
-                          )}
                         </div>
                         <div className="mt-0.5 text-[11px] font-semibold text-slate-700">
                           {getVisaSubmissionDate(v)} &bull; {v.country || '—'} &bull; {v.visa_type || '—'}
@@ -1815,11 +1810,6 @@ export default function VisaSection({
                     <td className="px-4 py-2.5 font-semibold text-slate-800">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span>{v.customer_name}</span>
-                        {isGroupRow && (
-                          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
-                            Group ({rowMembers.length})
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="px-4 py-2.5 font-semibold text-slate-800">
