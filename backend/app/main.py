@@ -1976,6 +1976,8 @@ def _build_visa_email_html(
     payload: VisaStatusNotifyRequest,
     stage_message: str,
     members: List[Dict[str, Any]],
+    handler_name: str = "",
+    handler_contact: str = "",
 ) -> str:
     esc = html.escape
     title_name = re.sub(
@@ -2096,36 +2098,40 @@ def _build_visa_email_html(
                   </td>
                 </tr>
               </table>
-              <div style="display:inline-block;border:1px solid #bfdbfe;background-color:#eff6ff;border-radius:8px;padding:6px 12px;margin-bottom:12px;font-size:12px;font-weight:600;color:#334155;">
-                Application Reference No: <strong style="font-family:monospace;color:#1d4ed8;">{app_ref}</strong>
-              </div>
               <p style="margin:0 0 12px 0;font-size:13px;color:#1e293b;">
                 Dear <strong style="color:#0f172a;">{esc(clean_title)}</strong>,
               </p>
-              <div style="background-color:{card_bg};border:1px solid {card_border};padding:12px 14px;margin-bottom:12px;border-radius:10px;">
-                <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
-                  <tr>
-                    <td style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#64748b;vertical-align:middle;">Current Status</td>
-                    <td align="right" style="vertical-align:middle;">
-                      <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;">{esc(payload.new_status or 'Updated')}</span>
-                    </td>
-                  </tr>
-                </table>
-                {(f"<div style='margin-top:8px;padding-top:8px;border-top:1px solid {card_border};font-size:12px;color:#334155;'><strong style='color:#0f172a;'>Remarks:</strong> {esc(getattr(payload, 'remarks', '').strip())}</div>" if (getattr(payload, 'remarks', '') or '').strip() else '')}
-              </div>
-              <table bgcolor="#f8fafc" style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:10px;background-color:#f8fafc;">
+              <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc" style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:10px;background-color:#f8fafc;">
                 <tr bgcolor="#f8fafc" style="background-color:#f8fafc;">
-                  <td bgcolor="#f8fafc" style="padding:10px 12px;background-color:#f8fafc;width:50%;">
-                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#2563eb;">Destination Country</div>
-                    <div style="margin-top:2px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.country or '—')}</div>
-                  </td>
-                  <td bgcolor="#f8fafc" style="padding:10px 12px;background-color:#f8fafc;width:50%;">
-                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#2563eb;">Visa Category</div>
-                    <div style="margin-top:2px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.visa_type or '—')}</div>
+                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;width:44%;">Application Reference No:</td>
+                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;font-weight:700;color:#1d4ed8;text-align:right;">{app_ref}</td>
+                </tr>
+                <tr bgcolor="#ffffff" style="background-color:#ffffff;">
+                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;">Destination Country</td>
+                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;color:#0f172a;text-align:right;">{esc(payload.country or '—')}</td>
+                </tr>
+                <tr bgcolor="#f8fafc" style="background-color:#f8fafc;">
+                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;">Visa Category</td>
+                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;color:#0f172a;text-align:right;">{esc(payload.visa_type or '—')}</td>
+                </tr>
+                <tr bgcolor="{card_bg}" style="background-color:{card_bg};">
+                  <td style="padding:9px 12px;font-size:11px;font-weight:700;color:#475569;">Current Status</td>
+                  <td style="padding:9px 12px;text-align:right;">
+                    <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;">{esc(payload.new_status or 'Updated')}</span>
                   </td>
                 </tr>
               </table>
+              {(f"<div style='margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid {card_border};background-color:{card_bg};font-size:12px;color:#334155;'><strong style='color:#0f172a;'>Remarks:</strong> {esc(getattr(payload, 'remarks', '').strip())}</div>" if (getattr(payload, 'remarks', '') or '').strip() else '')}
               {member_rows_html}
+              <div style="margin-top:14px;padding:9px 11px;border-radius:8px;border:1px solid #fecaca;background-color:#fef2f2;color:#dc2626;font-size:10px;line-height:1.45;">
+                Please note that the Embassy has right to ask for additional / original documents and Embassy reserves the right to call for personal appearance. Visa fees once submitted is NON-REFUNDABLE BY ANY REASON as the fee is for processing of the application and is not dependent on either Grant or Rejection of Visa.
+              </div>
+              {(f"<div style='margin-top:12px;font-size:11px;color:#334155;'>Processed by: <strong style='color:#0f172a;'>{esc(handler_name)}</strong>" + (f" &bull; Contact: <strong style='color:#0f172a;'>{esc(handler_contact)}</strong>" if handler_contact else "") + "</div>" if handler_name else "")}
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#475569;text-align:center;">
+                <div style="font-weight:700;color:#0f172a;font-size:12px;">Go With Us Holidays</div>
+                <div>401, D.B Road, RS Puram, Coimbatore - 641002</div>
+                <div>Ph : 0422 4355953 / 5 &bull; <a href="https://gowithus.in" style="color:#2474e5;text-decoration:none;font-weight:600;">gowithus.in</a></div>
+              </div>
             </td>
           </tr>
         </table>
@@ -2207,10 +2213,41 @@ def notify_visa_status(
             f"Issue Date     : {payload.issue_date or '—'}",
             f"Expiry Date    : {payload.expiry_date or '—'}",
         ])
-    html_body = _build_visa_email_html(payload, stage_message, members)
     caller_email = str(caller.get("email") or "").strip().lower()
     caller_meta = caller.get("user_metadata") or {}
-    caller_name = str(caller_meta.get("full_name") or "").strip()
+    caller_name = str(caller_meta.get("full_name") or "").strip() or caller_email
+    caller_contact = str(caller_meta.get("contact_no") or caller_meta.get("phone") or "").strip()
+    disclaimer_txt = (
+        "Please note that the Embassy has right to ask for additional / original documents "
+        "and Embassy reserves the right to call for personal appearance. Visa fees once "
+        "submitted is NON-REFUNDABLE BY ANY REASON as the fee is for processing of the "
+        "application and is not dependent on either Grant or Rejection of Visa."
+    )
+    handler_txt = (
+        f"Processed by: {caller_name}" + (f" | Contact: {caller_contact}" if caller_contact else "")
+        if caller_name
+        else ""
+    )
+    footer_txt = "\n".join([
+        "Go With Us Holidays",
+        "401, D.B Road, RS Puram, Coimbatore - 641002",
+        "Ph : 0422 4355953 / 5 | https://gowithus.in",
+    ])
+    body = "\n".join([
+        body,
+        "",
+        disclaimer_txt,
+        *([ "", handler_txt ] if handler_txt else []),
+        "",
+        footer_txt,
+    ])
+    html_body = _build_visa_email_html(
+        payload,
+        stage_message,
+        members,
+        handler_name=caller_name,
+        handler_contact=caller_contact,
+    )
     visa_from_email = os.getenv("VISA_FROM_EMAIL", "visa@gowithus.in").strip() or "visa@gowithus.in"
     res = _send_smtp_email(
         subject,
