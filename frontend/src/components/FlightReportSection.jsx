@@ -604,11 +604,11 @@ export default function FlightReportSection({
         {/* Report Category Tabs */}
         <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
           {[
-            { id: 'today_flights', label: `Today Flight Tickets (${todayFlightsCount})` },
-            { id: 'upcoming_flights', label: `Upcoming Flight Tickets (${counts.total})` },
-            { id: 'attendance', label: `Attendance Record (${filteredAttendance.length})` },
-            { id: 'visa', label: `Visa Reports (${(visaRecords || []).length})` },
-            ...(isSuperAdmin ? [{ id: 'logs', label: `Logs (${adminLogs.length})` }] : []),
+            { id: 'today_flights', label: 'Today Flight Tickets' },
+            { id: 'upcoming_flights', label: 'Upcoming Flight Tickets' },
+            { id: 'attendance', label: 'Attendance Record' },
+            { id: 'visa', label: 'Visa Reports' },
+            ...(isSuperAdmin ? [{ id: 'logs', label: 'Logs' }] : []),
           ].map((tab) => (
             <button
               key={tab.id}
