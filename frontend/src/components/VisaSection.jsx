@@ -543,6 +543,8 @@ export default function VisaSection({
         note: comment,
         ...(currentUserName ? { updated_by: currentUserName } : {}),
       })
+    } else if (!last.updated_by && currentUserName) {
+      hist[hist.length - 1] = { ...last, updated_by: currentUserName }
     }
     return hist
   }
@@ -630,6 +632,8 @@ export default function VisaSection({
         stage_history: nextHistory,
         notes: effectiveStageNote,
         remarks: remarks.trim(),
+        created_by: existing?.created_by || currentUserName,
+        updated_by: currentUserName,
       }
       const prevStatus = editingVisaId ? originalStatus : ''
       onSaveVisa(groupRecord, prevStatus, sendEmailMode)
@@ -665,6 +669,8 @@ export default function VisaSection({
         stage_history: nextHistory,
         notes: effectiveStageNote,
         remarks: remarks.trim(),
+        created_by: existing?.created_by || currentUserName,
+        updated_by: currentUserName,
       }
       const prevStatus = editingVisaId ? originalStatus : ''
       const effectiveSendMode = sendEmailMode === false ? false : Boolean(editingVisaId) || 'auto'
@@ -1157,9 +1163,9 @@ export default function VisaSection({
                     {entry.note && <span className="text-slate-600">{entry.note}</span>}
                   </div>
                   <div className="flex items-center gap-2.5">
-                    {(entry.updated_by || liveVisa.updated_by || liveVisa.created_by || currentUserName) && (
+                    {(entry.updated_by || liveVisa.updated_by || liveVisa.created_by) && (
                       <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {entry.updated_by || liveVisa.updated_by || liveVisa.created_by || currentUserName}
+                        {entry.updated_by || liveVisa.updated_by || liveVisa.created_by}
                       </span>
                     )}
                     <span className="text-[11px] font-medium text-slate-500">
