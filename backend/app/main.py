@@ -1892,35 +1892,25 @@ def _send_smtp_email(
     final_body = body if "gowithus.in" in (body or "").lower() else f"{body}{plain_footer}"
     msg.set_content(final_body)
     if html_body:
+        public_logo_url = os.getenv(
+            "PUBLIC_LOGO_URL",
+            "https://gowithus.cloudflare-k.workers.dev/gowithus-logo.png",
+        ).strip()
         branded_footer = (
             '<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;'
             'display:flex;align-items:center;gap:10px;font-family:Arial,sans-serif;font-size:12px;color:#475569;">'
-            '<img src="cid:gowithus-logo" alt="GoWithUs" style="height:28px;vertical-align:middle;margin-right:10px;" />'
+            f'<img src="{public_logo_url}" alt="GoWithUs" style="height:28px;vertical-align:middle;margin-right:10px;" />'
             '<span><strong style="color:#0f172a;">GoWithUs</strong> &bull; '
             '<a href="https://gowithus.in" style="color:#2474e5;text-decoration:none;font-weight:600;">gowithus.in</a></span>'
             '</div>'
         )
-        final_html = html_body
-        if "gowithus.in" not in html_body.lower():
-            if "</body>" in html_body.lower():
-                final_html = re.sub(r"</body>", f"{branded_footer}</body>", html_body, count=1, flags=re.IGNORECASE)
+        final_html = html_body.replace("cid:gowithus-logo", public_logo_url)
+        if "gowithus.in" not in final_html.lower():
+            if "</body>" in final_html.lower():
+                final_html = re.sub(r"</body>", f"{branded_footer}</body>", final_html, count=1, flags=re.IGNORECASE)
             else:
-                final_html = f"{html_body}{branded_footer}"
+                final_html = f"{final_html}{branded_footer}"
         msg.add_alternative(final_html, subtype="html")
-        logo_path = Path(__file__).resolve().parents[2] / "frontend" / "public" / "gowithus-logo.png"
-        if logo_path.exists():
-            try:
-                logo_bytes = logo_path.read_bytes()
-                html_part = msg.get_payload()[-1]
-                html_part.add_related(
-                    logo_bytes,
-                    maintype="image",
-                    subtype="png",
-                    cid="gowithus-logo",
-                    filename="gowithus-logo.png",
-                )
-            except Exception:
-                pass
 
     def _safe_log(val: Any) -> str:
         return str(val).replace("\r", "").replace("\n", "")
