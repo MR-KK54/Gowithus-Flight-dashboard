@@ -83,7 +83,7 @@ export default function TravelCalendarSection({
   const [viewYear, setViewYear] = useState(today.getFullYear())
   const [viewMonth, setViewMonth] = useState(today.getMonth())
   const [selectedDay, setSelectedDay] = useState(null)
-  const [scheduleScope, setScheduleScope] = useState('month') // 'today' | 'month' | 'all'
+  const [scheduleScope, setScheduleScope] = useState('today') // 'today' | 'month' | 'all'
   const [viewingEvent, setViewingEvent] = useState(initialViewingEvent)
   const [searchQuery, setSearchQuery] = useState('')
   const [showAddForm, setShowAddForm] = useState(Boolean(openAddInitially))
