@@ -1700,12 +1700,12 @@ export default function ExportSection({
                         </td>
                         <td className="border-l border-slate-200 px-4 py-3 text-slate-700">
                           <span className="block truncate">
-                            {isSuperAdmin ? rec.email_address || '—' : maskEmail(rec.email_address)}
+                            {rec.email_address || '—'}
                           </span>
                         </td>
                         <td className="border-l border-slate-200 px-4 py-3 text-slate-700">
                           <span className="block truncate">
-                            {isSuperAdmin ? rec.phone_number || '—' : maskPhone(rec.phone_number)}
+                            {rec.phone_number || '—'}
                           </span>
                         </td>
                         <td className="border-l border-slate-200 px-4 py-3" onClick={(e) => e.stopPropagation()}>
