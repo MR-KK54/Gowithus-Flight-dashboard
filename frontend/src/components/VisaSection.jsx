@@ -1486,6 +1486,28 @@ export default function VisaSection({
                 </select>
               </div>
 
+              <div className="sm:col-span-5">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Status
+                </label>
+                <select
+                  value={status}
+                  onChange={(e) => {
+                    const nextSt = e.target.value
+                    setStatus(nextSt)
+                    setNotes('')
+                    setIsVerified(false)
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                >
+                  {VISA_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Remarks {normalizeVisaStage(status) === 'Pending' ? <span className="text-red-500">*</span> : <span className="font-normal text-slate-400">(Optional)</span>}
@@ -1509,28 +1531,6 @@ export default function VisaSection({
                       : 'border-slate-300 focus:border-blue-500'
                   }`}
                 />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Status
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) => {
-                    const nextSt = e.target.value
-                    setStatus(nextSt)
-                    setNotes('')
-                    setIsVerified(false)
-                  }}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                >
-                  {VISA_STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div className="sm:col-span-3">
