@@ -6710,6 +6710,25 @@ function PassportDashboard({
                   setIsSavingSelfEdit(true)
                   setSelfEditFeedback(null)
                   try {
+                    if (!isSuperAdmin) {
+                      if (!trimmedNewPass) {
+                        setSelfEditFeedback({
+                          type: 'error',
+                          text: 'Please enter a new password to update.',
+                        })
+                        return
+                      }
+                      await changePasswordDirect(trimmedNewPass)
+                      setOtpNewPassword('')
+                      if (supabase?.auth?.refreshSession) {
+                        await supabase.auth.refreshSession().catch(() => {})
+                      }
+                      setSelfEditFeedback({
+                        type: 'success',
+                        text: 'Your password has been updated.',
+                      })
+                      return
+                    }
                     const prevEmail = normalizedUserEmail || userEmail
                     const { user: saved, synced } = await updateTeamUserDetails(prevEmail, {
                       email: selfEditDraft.email,
@@ -6767,34 +6786,37 @@ function PassportDashboard({
                     <input
                       type="text"
                       required
+                      disabled={!isSuperAdmin}
                       value={selfEditDraft.given_name}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, given_name: e.target.value }))
                       }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     />
                   </label>
                   <label className="block text-xs font-semibold text-slate-700">
                     Last Name
                     <input
                       type="text"
+                      disabled={!isSuperAdmin}
                       value={selfEditDraft.surname}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, surname: e.target.value }))
                       }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     />
                   </label>
                   <label className="block text-xs font-semibold text-slate-700">
                     Mobile Number
                     <input
                       type="tel"
+                      disabled={!isSuperAdmin}
                       value={selfEditDraft.contact_no}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, contact_no: e.target.value }))
                       }
                       placeholder="+91 98765 43210"
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     />
                   </label>
                   <label className="block text-xs font-semibold text-slate-700">
@@ -6802,12 +6824,13 @@ function PassportDashboard({
                     <input
                       type="email"
                       required
+                      disabled={!isSuperAdmin}
                       autoComplete="off"
                       value={selfEditDraft.email}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, email: e.target.value }))
                       }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5]"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-[#2474E5] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     />
                   </label>
                   <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">
@@ -6859,7 +6882,13 @@ function PassportDashboard({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#2474E5] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#1D63C8] disabled:opacity-60"
                   >
                     {isSavingSelfEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{isSavingSelfEdit ? 'Saving...' : 'Save Details'}</span>
+                    <span>
+                      {isSavingSelfEdit
+                        ? 'Saving...'
+                        : isSuperAdmin
+                          ? 'Save Details'
+                          : 'Update Password'}
+                    </span>
                   </button>
                 </div>
               </form>
