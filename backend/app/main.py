@@ -2173,10 +2173,7 @@ def notify_visa_status(
             (payload.group_name or payload.customer_name or "Family Group").strip(),
             flags=re.IGNORECASE,
         )
-        subject = (
-            f"Visa Status Update: {grp_title} ({len(members)} Members) - "
-            f"{payload.country or 'Visa'} ({payload.new_status})"
-        )
+        subject = f"Visa Update: {grp_title} ({len(members)} Pax)"
         member_lines = [
             f"  {idx + 1}. {m.get('name') or 'Member'} | Passport: {m.get('passport_number') or '—'} | Status: {m.get('status') or payload.new_status or '—'}"
             for idx, m in enumerate(members)
@@ -2196,10 +2193,7 @@ def notify_visa_status(
             *member_lines,
         ])
     else:
-        subject = (
-            f"Visa Status Update: {payload.customer_name or 'Customer'} - "
-            f"{payload.country or 'Visa'} ({payload.new_status})"
-        )
+        subject = f"Visa Update: {payload.customer_name or 'Customer'}"
         body = "\n".join([
             "Gowithus Visa Status Update",
             "---------------------------",
