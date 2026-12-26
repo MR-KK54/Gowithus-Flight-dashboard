@@ -2043,8 +2043,8 @@ def _build_visa_email_html(
                 f"<div style='font-weight:600;color:#0f172a;'>{m_name}</div>"
                 f"<div style='margin-top:3px;display:inline-block;background-color:#f1f5f9;padding:1px 6px;border-radius:4px;font-family:monospace;font-size:10px;color:#475569;'>{m_pass}</div>"
                 f"</td>"
-                f"<td bgcolor='#ffffff' style='padding:9px 8px;border-bottom:1px solid #f1f5f9;background-color:#ffffff;text-align:right;width:34%;vertical-align:top;'>"
-                f"<span style='display:inline-block;padding:3px 8px;border-radius:999px;background-color:{m_bg};color:{m_fg};font-size:10px;font-weight:700;line-height:1.25;'>{m_stage}</span>"
+                f"<td bgcolor='#ffffff' style='padding:9px 8px;border-bottom:1px solid #f1f5f9;background-color:#ffffff;text-align:right;width:38%;vertical-align:top;'>"
+                f"<span style='display:inline-block;padding:4px 8px;border-radius:6px;background-color:{m_bg};color:{m_fg};font-size:10px;font-weight:700;line-height:1.3;text-align:left;'>{m_stage}</span>"
                 f"</td>"
                 f"</tr>"
             )
@@ -2094,22 +2094,24 @@ def _build_visa_email_html(
               </p>
               <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px;background-color:#ffffff;">
                 <tr bgcolor="#ffffff" style="background-color:#ffffff;">
-                  <td style="padding:10px 10px;border-right:1px solid #e2e8f0;vertical-align:top;width:25%;">
+                  <td style="padding:10px 12px;border-right:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;vertical-align:top;width:50%;">
                     <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Application Ref No</div>
                     <div style="margin-top:4px;font-family:monospace;font-size:12px;font-weight:700;color:#1d4ed8;">{app_ref}</div>
                   </td>
-                  <td style="padding:10px 10px;border-right:1px solid #e2e8f0;vertical-align:top;width:25%;">
+                  <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;width:50%;">
                     <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Destination Country</div>
                     <div style="margin-top:4px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.country or '—')}</div>
                   </td>
-                  <td style="padding:10px 10px;border-right:1px solid #e2e8f0;vertical-align:top;width:23%;">
+                </tr>
+                <tr bgcolor="#ffffff" style="background-color:#ffffff;">
+                  <td style="padding:10px 12px;border-right:1px solid #e2e8f0;vertical-align:top;width:50%;">
                     <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Visa Category</div>
                     <div style="margin-top:4px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.visa_type or '—')}</div>
                   </td>
-                  <td style="padding:10px 10px;vertical-align:top;width:27%;">
+                  <td style="padding:10px 12px;vertical-align:top;width:50%;">
                     <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Current Status</div>
                     <div style="margin-top:4px;">
-                      <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;">{esc(payload.new_status or 'Updated')}</span>
+                      <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:4px 9px;border-radius:6px;font-size:10px;font-weight:700;line-height:1.3;">{esc(payload.new_status or 'Updated')}</span>
                     </div>
                   </td>
                 </tr>
@@ -2143,11 +2145,15 @@ def notify_visa_status(
 ) -> Dict[str, Any]:
     recipients: List[str] = []
     cust_email = (payload.customer_email or "").strip()
-    if cust_email:
+    if cust_email and cust_email.lower() not in {"info@gowithus.in", "visa@gowithus.in"}:
         recipients.append(cust_email)
     for m in payload.group_members or []:
         em = (m.get("email") or "").strip() if isinstance(m, dict) else ""
-        if em and em.lower() not in [r.lower() for r in recipients]:
+        if (
+            em
+            and em.lower() not in {"info@gowithus.in", "visa@gowithus.in"}
+            and em.lower() not in [r.lower() for r in recipients]
+        ):
             recipients.append(em)
     caller_email = str(caller.get("email") or "").strip().lower()
     if len(recipients) > 1 and caller_email:
