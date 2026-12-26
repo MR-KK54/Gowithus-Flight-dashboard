@@ -1146,12 +1146,6 @@ export default function VisaSection({
                 {liveVisa.vendor_name || liveVisa.group_name || '—'}
               </dd>
             </div>
-            <div>
-              <dt className="text-slate-500">Customer Notification</dt>
-              <dd className="mt-1 font-semibold text-indigo-700">
-                {liveVisa.customer_email || '—'}
-              </dd>
-            </div>
             <div className="sm:col-span-3">
               <dt className="text-slate-500">Notes</dt>
               <dd className="mt-1 font-medium text-slate-800">
