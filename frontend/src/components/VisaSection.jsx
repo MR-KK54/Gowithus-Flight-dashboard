@@ -1273,7 +1273,19 @@ export default function VisaSection({
                 </label>
                 {selectedCustomerId ? (
                   (() => {
-                    const chosen = (records || []).find((r) => r.id === selectedCustomerId)
+                    const byId = new Map((records || []).map((rec) => [rec.id, rec]))
+                    let chosen = byId.get(selectedCustomerId)
+                    const visited = new Set()
+                    while (
+                      chosen &&
+                      chosen.familyHeadId &&
+                      chosen.familyHeadId !== chosen.id &&
+                      byId.has(chosen.familyHeadId) &&
+                      !visited.has(chosen.familyHeadId)
+                    ) {
+                      visited.add(chosen.familyHeadId)
+                      chosen = byId.get(chosen.familyHeadId)
+                    }
                     const label = chosen
                       ? `${[chosen.first_name, chosen.last_name].filter(Boolean).join(' ')} (${
                           chosen.passport_number || 'No PP'
@@ -1314,13 +1326,38 @@ export default function VisaSection({
                       <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-44 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
                         {(() => {
                           const q = clientSearchQuery.trim().toLowerCase()
-                          const matches = (records || []).filter((r) =>
+                          const byId = new Map((records || []).map((rec) => [rec.id, rec]))
+                          const resolveHead = (rec) => {
+                            let head = rec
+                            const visited = new Set()
+                            while (
+                              head &&
+                              head.familyHeadId &&
+                              head.familyHeadId !== head.id &&
+                              byId.has(head.familyHeadId) &&
+                              !visited.has(head.familyHeadId)
+                            ) {
+                              visited.add(head.familyHeadId)
+                              head = byId.get(head.familyHeadId)
+                            }
+                            return head
+                          }
+                          const rawMatches = (records || []).filter((r) =>
                             [r.title, r.first_name, r.last_name, r.passport_number]
                               .filter(Boolean)
                               .join(' ')
                               .toLowerCase()
                               .includes(q)
                           )
+                          const seenHeads = new Set()
+                          const matches = []
+                          for (const m of rawMatches) {
+                            const head = resolveHead(m)
+                            if (head && !seenHeads.has(head.id)) {
+                              seenHeads.add(head.id)
+                              matches.push(head)
+                            }
+                          }
                           if (matches.length === 0) {
                             return (
                               <div className="px-3 py-2 text-xs text-slate-400">
