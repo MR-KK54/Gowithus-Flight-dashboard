@@ -4174,6 +4174,29 @@ function PassportDashboard({
                       }),
                     })
                     const res = await resp.json().catch(() => ({}))
+                    const emailLogLabel =
+                      resp.ok && res.sent
+                        ? `Sent to ${res.recipient || v.customer_email}`
+                        : resp.ok && !res.configured
+                          ? 'SMTP Not Configured'
+                          : 'Email Failed'
+                    const updateLastStageEmailLog = (rec) => {
+                      const hist = Array.isArray(rec.stage_history) ? [...rec.stage_history] : []
+                      if (hist.length === 0) return rec
+                      hist[hist.length - 1] = {
+                        ...hist[hist.length - 1],
+                        email_log: emailLogLabel,
+                        email_sent_at: new Date().toISOString(),
+                      }
+                      return { ...rec, stage_history: hist }
+                    }
+                    const updatedVisaWithLog = updateLastStageEmailLog(v)
+                    setVisaRecords((prev) =>
+                      prev.map((item) => (item.id === v.id ? updatedVisaWithLog : item))
+                    )
+                    if (isSupabaseConfigured) {
+                      upsertVisaRecord(updatedVisaWithLog).catch(() => {})
+                    }
                     if (resp.ok && res.sent) {
                       showToast(`Visa status updated & emailed to ${res.recipient}.`)
                     } else if (resp.ok && !res.configured) {

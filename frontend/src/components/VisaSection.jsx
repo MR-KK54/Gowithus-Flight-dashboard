@@ -1146,34 +1146,64 @@ export default function VisaSection({
             <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-600">
               Stage History Log ({historyList.length})
             </p>
-            <div className="space-y-2">
-              {historyList.map((entry, i) => (
-                <div
-                  key={`${entry.stage}-${i}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${statusBadgeClass(
-                        entry.stage
-                      )}`}
-                    >
-                      {entry.stage}
-                    </span>
-                    {entry.note && <span className="text-slate-600">{entry.note}</span>}
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    {(entry.updated_by || liveVisa.updated_by || liveVisa.created_by) && (
-                      <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {entry.updated_by || liveVisa.updated_by || liveVisa.created_by}
-                      </span>
-                    )}
-                    <span className="text-[11px] font-medium text-slate-500">
-                      {entry.timestamp}
-                    </span>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2">Stage</th>
+                    <th className="px-3 py-2">Remarks</th>
+                    <th className="px-3 py-2">Processing Person</th>
+                    <th className="px-3 py-2">Email Log</th>
+                    <th className="px-3 py-2 text-right">Date &amp; Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {historyList.map((entry, i) => {
+                    const processorName =
+                      entry.updated_by || liveVisa.updated_by || liveVisa.created_by || '—'
+                    const emailLog = entry.email_log || '—'
+                    const isSent = emailLog.toLowerCase().startsWith('sent')
+                    const isFailed = emailLog.toLowerCase().includes('fail')
+                    return (
+                      <tr key={`${entry.stage}-${i}`} className="hover:bg-slate-50/70">
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${statusBadgeClass(
+                              entry.stage
+                            )}`}
+                          >
+                            {entry.stage}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-slate-600">{entry.note || '—'}</td>
+                        <td className="whitespace-nowrap px-3 py-2 font-semibold text-slate-800">
+                          {processorName}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          {emailLog !== '—' ? (
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                isSent
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : isFailed
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {emailLog}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right text-[11px] font-medium text-slate-500">
+                          {entry.timestamp}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </section>
