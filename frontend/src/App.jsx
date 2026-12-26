@@ -2475,7 +2475,6 @@ function PassportDashboard({
     notifyItems.filter((item) => !readNotifIds.includes(item.id)).length
 
   useEffect(() => {
-    if (userSettingsPrefs.showFlightNotifications === false) return
     const pendingItems = [
       ...flightAlerts.map((a) => ({
         id: a.key,
@@ -2526,7 +2525,7 @@ function PassportDashboard({
           .catch(() => {})
       }
     }
-  }, [flightAlerts, notifyItems, userId, userSettingsPrefs.showFlightNotifications])
+  }, [flightAlerts, notifyItems, userId])
 
   useEffect(() => {
     const canSlideAlerts = !isSuperAdmin && userSettingsPrefs.showSlideNotifications === true
@@ -2535,8 +2534,7 @@ function PassportDashboard({
       return undefined
     }
     const allBoxItems = [
-      ...(userSettingsPrefs.showFlightNotifications !== false
-        ? visibleFlightAlerts.map((a) => ({
+      ...visibleFlightAlerts.map((a) => ({
             id: a.key,
             moduleLabel: 'Air Ticket',
             badgeLabel: a.flight_number || 'Flight Alert',
@@ -2547,15 +2545,8 @@ function PassportDashboard({
               setInitialViewingTravel(a.event)
               setActiveTab('plan')
             },
-          }))
-        : []),
+          })),
       ...notifyItems
-        .filter(
-          (item) =>
-            item.id.startsWith('pending-user-') ||
-            item.id.startsWith('leave-req-') ||
-            userSettingsPrefs.showFlightNotifications !== false
-        )
         .map((item) => ({
           id: item.id,
           moduleLabel: item.moduleLabel || 'Notification',
@@ -7555,28 +7546,6 @@ function PassportDashboard({
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
                       User Preferences
                     </h3>
-
-                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700">
-                      <span>Show Flight &amp; Boarding Alerts</span>
-                      <input
-                        type="checkbox"
-                        checked={userSettingsPrefs.showFlightNotifications !== false}
-                        onChange={(e) => {
-                          const next = {
-                            ...userSettingsPrefs,
-                            showFlightNotifications: e.target.checked,
-                          }
-                          setUserSettingsPrefs(next)
-                          try {
-                            localStorage.setItem(
-                              getUserStorageKey(userId, 'gowithus_user_prefs_v1'),
-                              JSON.stringify(next)
-                            )
-                          } catch {}
-                        }}
-                        className="h-4 w-4 rounded border-slate-300 text-[#2474E5]"
-                      />
-                    </label>
 
                     <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700">
                       <span>Show Slide Notifications</span>
