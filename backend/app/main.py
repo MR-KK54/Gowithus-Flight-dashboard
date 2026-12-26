@@ -2247,10 +2247,10 @@ def notify_visa_status(
         subject,
         body,
         recipients,
-        cc=[],
+        cc=["info@gowithus.in"],
         html_body=html_body,
         reply_to=visa_from_email,
-        include_default_cc=False,
+        include_default_cc=True,
         from_email=visa_from_email,
         from_name="Go With Us Holidays",
         smtp_override=(
