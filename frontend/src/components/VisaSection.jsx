@@ -1163,7 +1163,7 @@ export default function VisaSection({
           {/* Stage History Timeline */}
           <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
             <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-600">
-              Stage History Log ({historyList.length})
+              Stage History Log
             </p>
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
@@ -1171,14 +1171,13 @@ export default function VisaSection({
                   <tr>
                     <th className="px-3 py-2">Stage</th>
                     <th className="px-3 py-2">Remarks</th>
-                    <th className="px-3 py-2">Updated By</th>
                     <th className="px-3 py-2 text-right">Processed On</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {historyList.map((entry, i) => {
                     const processorName =
-                      entry.updated_by || liveVisa.updated_by || liveVisa.created_by || '—'
+                      entry.updated_by || liveVisa.updated_by || liveVisa.created_by || ''
                     return (
                       <tr key={`${entry.stage}-${i}`} className="hover:bg-slate-50/70">
                         <td className="whitespace-nowrap px-3 py-2">
@@ -1191,17 +1190,13 @@ export default function VisaSection({
                           </span>
                         </td>
                         <td className="px-3 py-2 text-slate-600">{entry.note || '—'}</td>
-                        <td className="whitespace-nowrap px-3 py-2 font-semibold text-slate-800">
-                          {processorName !== '—' ? (
-                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-800">
+                        <td className="whitespace-nowrap px-3 py-2 text-right text-[11px]">
+                          {processorName && (
+                            <span className="mr-2 rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-800">
                               {processorName}
                             </span>
-                          ) : (
-                            <span className="text-slate-400">—</span>
                           )}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right text-[11px] font-medium text-slate-500">
-                          {entry.timestamp}
+                          <span className="font-medium text-slate-500">{entry.timestamp}</span>
                         </td>
                       </tr>
                     )
