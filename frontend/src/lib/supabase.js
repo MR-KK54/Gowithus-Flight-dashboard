@@ -426,7 +426,7 @@ export async function checkRegistrationApprovalStatus(email) {
     { skipAuth: true }
   )
   const data = await resp.json().catch(() => ({}))
-  if (!resp.ok) return { status: 'pending' }
+  if (!resp.ok) return { status: 'unknown' }
   return data
 }
 

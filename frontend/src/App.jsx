@@ -7721,6 +7721,7 @@ export default function App() {
     }
 
     let active = true
+    let hasActiveSession = false
     const instanceId =
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
@@ -7750,6 +7751,7 @@ export default function App() {
       }
       await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
       if (!active) return
+      hasActiveSession = false
       setSession(null)
       setAuthError('')
       window.history.replaceState(null, '', '#/login')
@@ -7760,9 +7762,9 @@ export default function App() {
       tabChannel.onmessage = (ev) => {
         const msg = ev?.data
         if (!msg || msg.from === instanceId) return
-        if (msg.type === 'CLAIM_TAB' && msg.tabId === tabId) {
-          tabChannel.postMessage({ type: 'TAB_IN_USE', tabId, from: instanceId })
-        } else if (msg.type === 'TAB_IN_USE' && msg.tabId === tabId && active) {
+        if (msg.type === 'CLAIM_TAB' && msg.tabId === tabId && hasActiveSession) {
+          tabChannel.postMessage({ type: 'TAB_IN_USE', tabId, from: instanceId, hasSession: true })
+        } else if (msg.type === 'TAB_IN_USE' && msg.tabId === tabId && msg.hasSession && !hasActiveSession && active) {
           clearDuplicateTabSession()
         }
       }
@@ -7809,6 +7811,7 @@ export default function App() {
           return
         }
         authReady = true
+        hasActiveSession = Boolean(data.session)
         setSession(data.session)
         setAuthLoading(false)
       } catch (error) {
@@ -7822,19 +7825,26 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
       if (!active || !authReady) return
       if (duplicateBlockedRef.current) return
       if (isPendingApprovalUser(nextSession)) {
         await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
         if (!active) return
+        hasActiveSession = false
         setSession(null)
         setAuthError('Your account is pending Admin approval.')
         setAuthLoading(false)
         return
       }
-      setSession(nextSession)
-      if (nextSession) setAuthError('')
+      if (nextSession) {
+        hasActiveSession = true
+        setSession(nextSession)
+        setAuthError('')
+      } else if (event === 'SIGNED_OUT') {
+        hasActiveSession = false
+        setSession(null)
+      }
       setAuthLoading(false)
     })
 
