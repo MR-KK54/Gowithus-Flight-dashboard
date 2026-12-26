@@ -1040,7 +1040,19 @@ function PassportDashboard({
     }, 60000)
     return () => clearInterval(timer)
   }, [])
-  const [countries, setCountries] = useState([])
+  const DEFAULT_COUNTRIES = [
+    'Australia', 'Austria', 'Bahrain', 'Bangladesh', 'Belgium', 'Bhutan', 'Brazil',
+    'Cambodia', 'Canada', 'China', 'Croatia', 'Czech Republic', 'Denmark', 'Egypt',
+    'Finland', 'France', 'Germany', 'Greece', 'Hong Kong', 'Hungary', 'Iceland',
+    'India', 'Indonesia', 'Ireland', 'Israel', 'Italy', 'Japan', 'Jordan', 'Kenya',
+    'Kuwait', 'Malaysia', 'Maldives', 'Mauritius', 'Mexico', 'Morocco', 'Nepal',
+    'Netherlands', 'New Zealand', 'Norway', 'Oman', 'Philippines', 'Poland',
+    'Portugal', 'Qatar', 'Russia', 'Saudi Arabia', 'Singapore', 'South Africa',
+    'South Korea', 'Spain', 'Sri Lanka', 'Sweden', 'Switzerland', 'Taiwan',
+    'Tanzania', 'Thailand', 'Turkey', 'United Arab Emirates', 'United Kingdom',
+    'United States', 'Vietnam',
+  ]
+  const [countries, setCountries] = useState(DEFAULT_COUNTRIES)
   const [queue, setQueue] = useState([]) // Pending/scanned items waiting for review
   const [activeId, setActiveId] = useState(null)
   const [familyMode, setFamilyMode] = useState(false)
@@ -1570,27 +1582,18 @@ function PassportDashboard({
   )
 
   useEffect(() => {
-    apiFetch('/api/countries')
-      .then((r) => r.json())
+    apiFetch('/api/countries', { skipAuth: true })
+      .then((r) => {
+        if (!r.ok) throw new Error('Failed to load countries')
+        return r.json()
+      })
       .then((data) => {
-        if (Array.isArray(data.countries)) {
+        if (Array.isArray(data.countries) && data.countries.length > 0) {
           setCountries(data.countries)
         }
       })
       .catch(() => {
-        // Fallback minimal list if backend isn't reachable yet
-        setCountries([
-          'Australia',
-          'Canada',
-          'France',
-          'Germany',
-          'India',
-          'Japan',
-          'Singapore',
-          'United Arab Emirates',
-          'United Kingdom',
-          'United States',
-        ])
+        // Keep DEFAULT_COUNTRIES fallback if backend isn't reachable
       })
   }, [])
 
