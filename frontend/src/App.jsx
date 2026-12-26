@@ -3381,14 +3381,14 @@ function PassportDashboard({
                   className="fixed inset-0 z-40"
                   onClick={() => setIsAccountMenuOpen(false)}
                 />
-                <div className="absolute right-0 top-11 z-50 w-72 rounded-lg border border-slate-200 bg-white p-4 text-slate-800 shadow-xl">
+                <div className="absolute right-0 top-11 z-50 w-80 max-w-[calc(100vw-1rem)] rounded-lg border border-slate-200 bg-white p-4 text-slate-800 shadow-xl">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-400">
                         <User className="h-6 w-6" />
                       </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold uppercase tracking-wide text-slate-900">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-xs font-extrabold uppercase leading-snug tracking-wide text-slate-900">
                           {isSuperAdmin
                             ? companyProfile.companyName || 'GO WITH US HOLIDAYS'
                             : displayUserName}
@@ -3401,7 +3401,7 @@ function PassportDashboard({
                     <button
                       type="button"
                       onClick={() => setIsAccountMenuOpen(false)}
-                      className="rounded p-0.5 text-red-500 hover:bg-red-50"
+                      className="shrink-0 rounded p-0.5 text-red-500 hover:bg-red-50"
                       aria-label="Close account menu"
                     >
                       <X className="h-4 w-4" />
