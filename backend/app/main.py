@@ -2126,11 +2126,10 @@ def _build_visa_email_html(
               </div>
               {(f"<div style='margin-top:12px;font-size:11px;color:#334155;'>Processed by: <strong style='color:#0f172a;'>{esc(handler_name)}</strong>" + (f" &bull; Contact: <strong style='color:#0f172a;'>{esc(handler_contact)}</strong>" if handler_contact else "") + "</div>" if handler_name else "")}
               <div class="no-link" style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.55;color:#475569;text-align:center;">
-                <!-- gowithus.in -->
+                <!-- gowithus.in {esc(sent_stamp)} -->
                 <div style="font-weight:700;color:#0f172a;font-size:12px;">Go With Us Holidays</div>
                 <div style="color:#475569;text-decoration:none;"><a style="color:#475569 !important;text-decoration:none !important;cursor:default;"><span>401,</span> <span>D.B</span> <span>R&#8203;oad,</span> <span>RS</span> <span>Puram,</span> <span>Coimbatore</span> <span>-</span> <span>641&#8203;002</span></a></div>
                 <div style="color:#475569;text-decoration:none;"><a style="color:#475569 !important;text-decoration:none !important;cursor:default;">Ph : 0422&#8203; 4355&#8203;953 / 5</a></div>
-                <div style="margin-top:4px;font-size:10px;color:#94a3b8;">Updated: {esc(sent_stamp)}</div>
               </div>
             </td>
           </tr>
