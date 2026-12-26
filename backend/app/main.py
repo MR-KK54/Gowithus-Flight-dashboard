@@ -2101,36 +2101,39 @@ def _build_visa_email_html(
               <p style="margin:0 0 12px 0;font-size:13px;color:#1e293b;">
                 Dear <strong style="color:#0f172a;">{esc(clean_title)}</strong>,
               </p>
-              <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc" style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:10px;background-color:#f8fafc;">
-                <tr bgcolor="#f8fafc" style="background-color:#f8fafc;">
-                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;width:44%;">Application Reference No:</td>
-                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;font-weight:700;color:#1d4ed8;text-align:right;">{app_ref}</td>
-                </tr>
+              <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px;background-color:#ffffff;">
                 <tr bgcolor="#ffffff" style="background-color:#ffffff;">
-                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;">Destination Country</td>
-                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;color:#0f172a;text-align:right;">{esc(payload.country or '—')}</td>
-                </tr>
-                <tr bgcolor="#f8fafc" style="background-color:#f8fafc;">
-                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;">Visa Category</td>
-                  <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;color:#0f172a;text-align:right;">{esc(payload.visa_type or '—')}</td>
-                </tr>
-                <tr bgcolor="{card_bg}" style="background-color:{card_bg};">
-                  <td style="padding:9px 12px;font-size:11px;font-weight:700;color:#475569;">Current Status</td>
-                  <td style="padding:9px 12px;text-align:right;">
-                    <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;">{esc(payload.new_status or 'Updated')}</span>
+                  <td style="padding:10px 10px;border-right:1px solid #e2e8f0;vertical-align:top;width:25%;">
+                    <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Application Ref No</div>
+                    <div style="margin-top:4px;font-family:monospace;font-size:12px;font-weight:700;color:#1d4ed8;">{app_ref}</div>
+                  </td>
+                  <td style="padding:10px 10px;border-right:1px solid #e2e8f0;vertical-align:top;width:25%;">
+                    <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Destination Country</div>
+                    <div style="margin-top:4px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.country or '—')}</div>
+                  </td>
+                  <td style="padding:10px 10px;border-right:1px solid #e2e8f0;vertical-align:top;width:23%;">
+                    <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Visa Category</div>
+                    <div style="margin-top:4px;font-size:12px;font-weight:700;color:#0f172a;">{esc(payload.visa_type or '—')}</div>
+                  </td>
+                  <td style="padding:10px 10px;vertical-align:top;width:27%;">
+                    <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;">Current Status</div>
+                    <div style="margin-top:4px;">
+                      <span style="display:inline-block;background-color:{status_bg};color:#ffffff;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;">{esc(payload.new_status or 'Updated')}</span>
+                    </div>
                   </td>
                 </tr>
               </table>
-              {(f"<div style='margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid {card_border};background-color:{card_bg};font-size:12px;color:#334155;'><strong style='color:#0f172a;'>Remarks:</strong> {esc(getattr(payload, 'remarks', '').strip())}</div>" if (getattr(payload, 'remarks', '') or '').strip() else '')}
+              {(f"<div style='margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid #e2e8f0;background-color:#ffffff;font-size:12px;color:#334155;'><strong style='color:#0f172a;'>Remarks:</strong> {esc(getattr(payload, 'remarks', '').strip())}</div>" if (getattr(payload, 'remarks', '') or '').strip() else '')}
               {member_rows_html}
               <div style="margin-top:14px;padding:9px 11px;border-radius:8px;border:1px solid #fecaca;background-color:#fef2f2;color:#dc2626;font-size:10px;line-height:1.45;">
                 Please note that the Embassy has right to ask for additional / original documents and Embassy reserves the right to call for personal appearance. Visa fees once submitted is NON-REFUNDABLE BY ANY REASON as the fee is for processing of the application and is not dependent on either Grant or Rejection of Visa.
               </div>
               {(f"<div style='margin-top:12px;font-size:11px;color:#334155;'>Processed by: <strong style='color:#0f172a;'>{esc(handler_name)}</strong>" + (f" &bull; Contact: <strong style='color:#0f172a;'>{esc(handler_contact)}</strong>" if handler_contact else "") + "</div>" if handler_name else "")}
-              <div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#475569;text-align:center;">
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.55;color:#475569;text-align:center;">
+                <!-- gowithus.in -->
                 <div style="font-weight:700;color:#0f172a;font-size:12px;">Go With Us Holidays</div>
-                <div>401, D.B Road, RS Puram, Coimbatore - 641002</div>
-                <div>Ph : 0422 4355953 / 5 &bull; <a href="https://gowithus.in" style="color:#2474e5;text-decoration:none;font-weight:600;">gowithus.in</a></div>
+                <div style="color:#475569;text-decoration:none;">401,&zwnj; D.B Road,&zwnj; RS Puram,&zwnj; Coimbatore -&zwnj; 641002</div>
+                <div style="color:#475569;text-decoration:none;">Ph : 0422&zwnj; 4355953 / 5</div>
               </div>
             </td>
           </tr>
