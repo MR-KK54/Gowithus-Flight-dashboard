@@ -1833,8 +1833,8 @@ def _send_smtp_email(
         smtp_from = formataddr((from_name.strip() or "Go With Us Holidays", clean_from_email))
     else:
         smtp_from = os.getenv("SMTP_FROM", smtp_user).strip() or smtp_user
-        if smtp_from == smtp_user and smtp_user and "<" not in smtp_from:
-            smtp_from = formataddr(("Go With Us Holidays", smtp_user))
+        if smtp_from and "<" not in smtp_from:
+            smtp_from = formataddr((from_name.strip() or "Go With Us Holidays", smtp_from))
     default_cc = os.getenv("SMTP_CC", "info@gowithus.in").strip() if include_default_cc else ""
 
     cc_list: List[str] = []
@@ -2217,16 +2217,21 @@ def notify_visa_status(
     caller_email = str(caller.get("email") or "").strip().lower()
     caller_meta = caller.get("user_metadata") or {}
     caller_name = str(caller_meta.get("full_name") or "").strip()
+    visa_from_email = os.getenv("VISA_FROM_EMAIL", "visa@gowithus.in").strip() or "visa@gowithus.in"
     res = _send_smtp_email(
         subject,
         body,
         recipients,
         cc=["info@gowithus.in"],
         html_body=html_body,
-        reply_to=caller_email,
-        from_email=caller_email,
-        from_name=caller_name,
-        smtp_override=caller_meta.get("smtp") if isinstance(caller_meta.get("smtp"), dict) else None,
+        reply_to=caller_email or visa_from_email,
+        from_email=visa_from_email,
+        from_name=caller_name or "Go With Us Holidays",
+        smtp_override=(
+            caller_meta.get("smtp")
+            if caller_email == visa_from_email and isinstance(caller_meta.get("smtp"), dict)
+            else None
+        ),
     )
     res["stage_comment"] = stage_message
     return res
