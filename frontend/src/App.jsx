@@ -2326,6 +2326,7 @@ function PassportDashboard({
               setEditUserDraft({
                 ...u,
                 modules: Array.isArray(u.modules) ? [...u.modules] : [...ALL_MODULE_IDS],
+                can_edit_profile: Boolean(u.can_edit_profile),
                 approved: u.approved !== false,
               })
               loadTeamUsers()
@@ -5994,6 +5995,7 @@ function PassportDashboard({
                                       contact_no: u.contact_no || '',
                                       role: u.role || 'staff',
                                       approved: u.approved !== false,
+                                      can_edit_profile: Boolean(u.can_edit_profile),
                                       modules:
                                         u.role === 'super_admin'
                                           ? [...ALL_MODULE_IDS]
@@ -6247,24 +6249,56 @@ function PassportDashboard({
                                       )
                                     })}
                                   </div>
+                                  <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-slate-100 pt-2 text-[11px] font-semibold text-slate-700">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(editUserDraft.can_edit_profile)}
+                                      onChange={(e) =>
+                                        setEditUserDraft((prev) => ({
+                                          ...prev,
+                                          can_edit_profile: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5]"
+                                    />
+                                    <span>Allow Staff to Edit My Profile Details</span>
+                                  </label>
                                 </div>
                               )}
 
                               {!isRootAdmin && (
-                                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
-                                  <input
-                                    type="checkbox"
-                                    checked={editUserDraft.approved !== false}
-                                    onChange={(e) =>
-                                      setEditUserDraft((prev) => ({
-                                        ...prev,
-                                        approved: e.target.checked,
-                                      }))
-                                    }
-                                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5] focus:ring-[#2474E5]"
-                                  />
-                                  <span>Approved to Sign In</span>
-                                </label>
+                                <div className="space-y-1.5">
+                                  <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+                                    <input
+                                      type="checkbox"
+                                      checked={editUserDraft.approved !== false}
+                                      onChange={(e) =>
+                                        setEditUserDraft((prev) => ({
+                                          ...prev,
+                                          approved: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5] focus:ring-[#2474E5]"
+                                    />
+                                    <span>Approved to Sign In</span>
+                                  </label>
+                                  {editUserDraft.role !== 'super_admin' && (
+                                    <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(editUserDraft.can_edit_profile)}
+                                        onChange={(e) =>
+                                          setEditUserDraft((prev) => ({
+                                            ...prev,
+                                            can_edit_profile: e.target.checked,
+                                          }))
+                                        }
+                                        className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5] focus:ring-[#2474E5]"
+                                      />
+                                      <span>Allow Staff to Edit My Profile Details</span>
+                                    </label>
+                                  )}
+                                </div>
                               )}
 
                               <div className="flex justify-end gap-2 pt-1">
@@ -6293,6 +6327,7 @@ function PassportDashboard({
                                         contact_no: editUserDraft.contact_no,
                                         role: isRootAdmin ? 'super_admin' : editUserDraft.role,
                                         modules: editUserDraft.modules,
+                                        can_edit_profile: isRootAdmin ? true : Boolean(editUserDraft.can_edit_profile),
                                         approved: isRootAdmin ? true : editUserDraft.approved !== false,
                                       })
                                       setTeamUsersSynced(synced)
@@ -6692,7 +6727,10 @@ function PassportDashboard({
 
               {/* Right Static Preview Pane */}
               <div className="min-h-0 flex-1 overflow-y-auto p-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {settingsTab === 'account' && (
+                {settingsTab === 'account' && (() => {
+                  const canEditMyProfile =
+                    isSuperAdmin || Boolean(currentDirectoryUser?.can_edit_profile)
+                  return (
                 <div className="space-y-5">
               {/* Personal Details */}
               <form
@@ -6710,7 +6748,7 @@ function PassportDashboard({
                   setIsSavingSelfEdit(true)
                   setSelfEditFeedback(null)
                   try {
-                    if (!isSuperAdmin) {
+                    if (!canEditMyProfile) {
                       if (!trimmedNewPass) {
                         setSelfEditFeedback({
                           type: 'error',
@@ -6739,6 +6777,7 @@ function PassportDashboard({
                       modules: isSuperAdmin
                         ? [...ALL_MODULE_IDS]
                         : currentDirectoryUser?.modules || [...ALL_MODULE_IDS],
+                      can_edit_profile: canEditMyProfile,
                       approved: true,
                       smtp_password: selfEditDraft.smtp_password || '',
                     })
@@ -6786,7 +6825,7 @@ function PassportDashboard({
                     <input
                       type="text"
                       required
-                      disabled={!isSuperAdmin}
+                      disabled={!canEditMyProfile}
                       value={selfEditDraft.given_name}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, given_name: e.target.value }))
@@ -6798,7 +6837,7 @@ function PassportDashboard({
                     Last Name
                     <input
                       type="text"
-                      disabled={!isSuperAdmin}
+                      disabled={!canEditMyProfile}
                       value={selfEditDraft.surname}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, surname: e.target.value }))
@@ -6810,7 +6849,7 @@ function PassportDashboard({
                     Mobile Number
                     <input
                       type="tel"
-                      disabled={!isSuperAdmin}
+                      disabled={!canEditMyProfile}
                       value={selfEditDraft.contact_no}
                       onChange={(e) =>
                         setSelfEditDraft((prev) => ({ ...prev, contact_no: e.target.value }))
@@ -6824,7 +6863,7 @@ function PassportDashboard({
                     <input
                       type="email"
                       required
-                      disabled={!isSuperAdmin}
+                      disabled={!canEditMyProfile}
                       autoComplete="off"
                       value={selfEditDraft.email}
                       onChange={(e) =>
@@ -6885,7 +6924,7 @@ function PassportDashboard({
                     <span>
                       {isSavingSelfEdit
                         ? 'Saving...'
-                        : isSuperAdmin
+                        : canEditMyProfile
                           ? 'Save Details'
                           : 'Update Password'}
                     </span>
@@ -6893,7 +6932,8 @@ function PassportDashboard({
                 </div>
               </form>
             </div>
-            )}
+                  )
+                })()}
 
             {settingsTab === 'users' && isSuperAdmin && (
               <div className="space-y-4">
@@ -6990,6 +7030,7 @@ function PassportDashboard({
                                       password: '',
                                       role: u.role || 'staff',
                                       modules: Array.isArray(u.modules) ? u.modules : ALL_MODULE_IDS,
+                                      can_edit_profile: Boolean(u.can_edit_profile),
                                       approved: u.approved !== false,
                                     })
                                     setUserEditFeedback(null)
@@ -7217,6 +7258,20 @@ function PassportDashboard({
                                       )
                                     })}
                                   </div>
+                                  <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-slate-100 pt-2 text-[11px] font-semibold text-slate-700">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(editUserDraft.can_edit_profile)}
+                                      onChange={(e) =>
+                                        setEditUserDraft((prev) => ({
+                                          ...prev,
+                                          can_edit_profile: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#2474E5]"
+                                    />
+                                    <span>Allow Staff to Edit My Profile Details</span>
+                                  </label>
                                 </div>
                               )}
 
@@ -7255,6 +7310,7 @@ function PassportDashboard({
                                         password: nextPass,
                                         role: isRootAdmin ? 'super_admin' : editUserDraft.role,
                                         modules: editUserDraft.modules,
+                                        can_edit_profile: isRootAdmin ? true : Boolean(editUserDraft.can_edit_profile),
                                         approved: isRootAdmin ? true : editUserDraft.approved !== false,
                                       })
                                       setTeamUsersSynced(synced)

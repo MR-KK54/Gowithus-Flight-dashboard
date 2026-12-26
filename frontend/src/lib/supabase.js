@@ -77,6 +77,7 @@ export const APP_MODULES = [
 ]
 
 export const ALL_MODULE_IDS = APP_MODULES.map((m) => m.id)
+export const PROFILE_EDIT_PERMISSION = 'profile_edit'
 
 const TEAM_USERS_TABLE = 'team_users'
 const TEAM_USERS_STORAGE_KEY = 'gowithus_team_users_v1'
@@ -111,6 +112,10 @@ function normalizeTeamUser(row) {
     email
   const role = (row.role || 'staff') === 'super_admin' ? 'super_admin' : 'staff'
   const rawModules = Array.isArray(row.modules) ? row.modules : ALL_MODULE_IDS
+  const canEditProfile =
+    role === 'super_admin' ||
+    Boolean(row.can_edit_profile) ||
+    rawModules.includes(PROFILE_EDIT_PERMISSION)
   const modules =
     role === 'super_admin'
       ? [...ALL_MODULE_IDS]
@@ -123,6 +128,7 @@ function normalizeTeamUser(row) {
     contact_no: (row.contact_no ?? row.contactNo ?? '').trim(),
     role,
     modules,
+    can_edit_profile: canEditProfile,
     approved: row.approved !== false,
     updated_at: row.updated_at || new Date().toISOString(),
   }
@@ -215,7 +221,10 @@ export async function upsertTeamUser(entry) {
       full_name: normalized.full_name,
       contact_no: normalized.contact_no,
       role: normalized.role,
-      modules: normalized.modules,
+      modules:
+        normalized.can_edit_profile && normalized.role !== 'super_admin'
+          ? [...normalized.modules, PROFILE_EDIT_PERMISSION]
+          : normalized.modules,
       approved: normalized.approved,
       updated_at: normalized.updated_at,
     }
