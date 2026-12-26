@@ -491,7 +491,21 @@ export default function VisaSection({
     setEditingAppNumber(resolvedExistingAppNo)
 
     const resolvedMembers = getResolvedGroupMembers(v)
-    const memberIds = resolvedMembers.map((m) => m?.id).filter(Boolean)
+    const memberIds = resolvedMembers
+      .map((m) => {
+        if (!m) return ''
+        if (m.id && (records || []).some((r) => r.id === m.id)) return m.id
+        const mPp = (m.passport_number || '').trim().toUpperCase()
+        const mName = (m.name || '').trim().toUpperCase()
+        const found = (records || []).find((r) => {
+          const rPp = (r.passport_number || '').trim().toUpperCase()
+          if (mPp && rPp && mPp === rPp) return true
+          const rFull = [r.title, r.first_name, r.last_name].filter(Boolean).join(' ').trim().toUpperCase()
+          return mName && rFull && mName === rFull
+        })
+        return found?.id || m.id || ''
+      })
+      .filter(Boolean)
     const matchedRec =
       (memberIds.length > 0 && (records || []).find((r) => memberIds.includes(r.id))) ||
       (v.passport_number &&
