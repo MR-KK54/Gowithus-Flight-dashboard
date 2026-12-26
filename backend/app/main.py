@@ -2079,6 +2079,7 @@ def _build_visa_email_html(
     :root {{ color-scheme: light only; supported-color-schemes: light only; }}
     html, body, .light-wrap {{ background-color: #ffffff !important; color: #0f172a !important; }}
     u + .body .light-wrap {{ background-color: #ffffff !important; color: #0f172a !important; }}
+    a[x-apple-data-detectors], .no-link, .no-link a {{ color: #475569 !important; text-decoration: none !important; border-bottom: 0 !important; cursor: default !important; }}
   </style>
 </head>
 <body class="body" bgcolor="#f8fafc" style="margin:0;padding:12px;background-color:#f8fafc;color:#0f172a;font-family:Arial,Helvetica,sans-serif;">
@@ -2129,11 +2130,11 @@ def _build_visa_email_html(
                 Please note that the Embassy has right to ask for additional / original documents and Embassy reserves the right to call for personal appearance. Visa fees once submitted is NON-REFUNDABLE BY ANY REASON as the fee is for processing of the application and is not dependent on either Grant or Rejection of Visa.
               </div>
               {(f"<div style='margin-top:12px;font-size:11px;color:#334155;'>Processed by: <strong style='color:#0f172a;'>{esc(handler_name)}</strong>" + (f" &bull; Contact: <strong style='color:#0f172a;'>{esc(handler_contact)}</strong>" if handler_contact else "") + "</div>" if handler_name else "")}
-              <div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.55;color:#475569;text-align:center;">
+              <div class="no-link" style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.55;color:#475569;text-align:center;">
                 <!-- gowithus.in -->
                 <div style="font-weight:700;color:#0f172a;font-size:12px;">Go With Us Holidays</div>
-                <div style="color:#475569;text-decoration:none;">401,&zwnj; D.B Road,&zwnj; RS Puram,&zwnj; Coimbatore -&zwnj; 641002</div>
-                <div style="color:#475569;text-decoration:none;">Ph : 0422&zwnj; 4355953 / 5</div>
+                <div style="color:#475569;text-decoration:none;"><a style="color:#475569 !important;text-decoration:none !important;cursor:default;"><span>401,</span> <span>D.B</span> <span>R&#8203;oad,</span> <span>RS</span> <span>Puram,</span> <span>Coimbatore</span> <span>-</span> <span>641&#8203;002</span></a></div>
+                <div style="color:#475569;text-decoration:none;"><a style="color:#475569 !important;text-decoration:none !important;cursor:default;">Ph : 0422&#8203; 4355&#8203;953 / 5</a></div>
               </div>
             </td>
           </tr>
