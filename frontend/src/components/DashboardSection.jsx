@@ -28,6 +28,22 @@ function parseDepartureTimestamp(dateStr, timeStr) {
   return d.getTime()
 }
 
+function hasFlightArrived(ev, live, nowMs = Date.now()) {
+  const arrTime = (live?.live_arrival_time || ev?.arrival_time || '').trim()
+  const depTime = (live?.live_departure_time || ev?.departure_time || '').trim()
+  const checkTime = arrTime || depTime
+  if (!checkTime) return false
+  const ts = parseDepartureTimestamp(ev?.travel_date, checkTime)
+  if (ts === null) return false
+  if (arrTime && depTime) {
+    const depTs = parseDepartureTimestamp(ev?.travel_date, depTime)
+    if (depTs !== null && ts < depTs) {
+      return nowMs > ts + 24 * 60 * 60 * 1000
+    }
+  }
+  return nowMs > ts
+}
+
 function formatHoursRemaining(hours) {
   if (hours < 1) {
     const mins = Math.max(1, Math.round(hours * 60))
@@ -198,6 +214,7 @@ export default function DashboardSection({
 
     const recentRecords = [...list].slice(-5).reverse()
 
+    const nowMs = Date.now()
     const sevenDaysOut = new Date(now)
     sevenDaysOut.setDate(sevenDaysOut.getDate() + 7)
     sevenDaysOut.setHours(23, 59, 59, 999)
@@ -206,11 +223,11 @@ export default function DashboardSection({
     for (const ev of travelEvents || []) {
       const dt = parseDdmmyyyy(ev.travel_date)
       const retDt = ev.return_date ? parseDdmmyyyy(ev.return_date) : null
-      if (dt && dt >= now && dt <= sevenDaysOut) {
+      if (dt && dt >= now && dt <= sevenDaysOut && !hasFlightArrived(ev, null, nowMs)) {
         presentAndFutureTrips.push(ev)
       }
       if (retDt && retDt >= now && retDt <= sevenDaysOut) {
-        presentAndFutureTrips.push({
+        const retEv = {
           ...ev,
           id: `${ev.id}-return`,
           travel_date: ev.return_date,
@@ -220,7 +237,10 @@ export default function DashboardSection({
           departure_time: ev.return_departure_time || '',
           arrival_time: ev.return_arrival_time || '',
           return_date: '',
-        })
+        }
+        if (!hasFlightArrived(retEv, null, nowMs)) {
+          presentAndFutureTrips.push(retEv)
+        }
       }
     }
 
@@ -251,7 +271,6 @@ export default function DashboardSection({
       return dt && dt >= now && dt <= twoDaysOut
     })
 
-    const nowMs = Date.now()
     const boardingPassAlerts = []
     for (const ev of travelEvents || []) {
       const outTs = parseDepartureTimestamp(ev.travel_date, ev.departure_time)
@@ -632,7 +651,10 @@ export default function DashboardSection({
             </div>
 
             {(() => {
-              const tripsWithin7Days = analytics.upcomingTrips
+              const nowRenderMs = Date.now()
+              const tripsWithin7Days = analytics.upcomingTrips.filter(
+                (ev) => !hasFlightArrived(ev, liveFlightMap[ev.id], nowRenderMs)
+              )
               return tripsWithin7Days.length === 0 ? (
                 <div className="py-8 text-center">
                   <p className="text-xs text-slate-400">
