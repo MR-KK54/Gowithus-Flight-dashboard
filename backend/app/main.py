@@ -2254,6 +2254,7 @@ def _time_diff_label(saved_hhmm: str, live_hhmm: str) -> str:
 
 _LIVE_FLIGHT_CACHE: Dict[str, Dict[str, Any]] = {}
 _LIVE_FLIGHT_CACHE_TTL = 43200  # 12 hours (scoped by daily slot: 10 AM, 2 PM, 6 PM)
+_LIVE_FLIGHT_SLOT_SYNCED_AT: Dict[str, str] = {}
 _FLIGHT_PROVIDER_COOLDOWN: Dict[str, float] = {}
 _FLIGHT_PROVIDER_COOLDOWN_TTL = 3600  # 1 hour cooldown when a provider hits credit/rate limit
 
@@ -2302,6 +2303,9 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
     serpapi_exhausted = not _is_provider_available("serpapi", now_ts)
     aviationstack_exhausted = not _is_provider_available("aviationstack", now_ts)
     slot_tag = _get_daily_flight_slot()
+    if slot_tag not in _LIVE_FLIGHT_SLOT_SYNCED_AT:
+        _LIVE_FLIGHT_SLOT_SYNCED_AT[slot_tag] = datetime.now().isoformat()
+    slot_synced_at = _LIVE_FLIGHT_SLOT_SYNCED_AT[slot_tag]
 
     today_iso = datetime.now().date().isoformat()
     ssl_ctx = _get_ssl_context()
@@ -2755,7 +2759,7 @@ async def check_live_flights(payload: FlightCheckRequest) -> Dict[str, Any]:
                 "google_url": google_url,
             })
 
-    return {"results": results}
+    return {"results": results, "synced_at": slot_synced_at}
 
 
 _SENT_ALERTS_FILE = Path(__file__).resolve().parent.parent / ".sent_flight_alerts.json"

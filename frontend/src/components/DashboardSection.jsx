@@ -108,7 +108,16 @@ export default function DashboardSection({
   const [subTab, setSubTab] = useState('dashboard')
   const [isCheckingFlights, setIsCheckingFlights] = useState(false)
   const [liveFlightMap, setLiveFlightMap] = useState({})
-  const [lastCheckedAt, setLastCheckedAt] = useState(null)
+  const [lastCheckedAt, setLastCheckedAt] = useState(() => {
+    try {
+      const saved = localStorage.getItem('gowithus_last_flight_sync_v1')
+      if (saved) {
+        const d = new Date(saved)
+        if (!Number.isNaN(d.getTime())) return d
+      }
+    } catch {}
+    return null
+  })
 
   const handleCheckLiveFlights = useCallback(async (trips) => {
     const withFlights = (trips || []).filter((t) => t.flight_number || t.travel_date)
@@ -139,7 +148,15 @@ export default function DashboardSection({
           nextMap[r.id] = r
         }
         setLiveFlightMap(nextMap)
-        setLastCheckedAt(new Date())
+        if (data?.synced_at) {
+          const syncedDate = new Date(data.synced_at)
+          if (!Number.isNaN(syncedDate.getTime())) {
+            setLastCheckedAt(syncedDate)
+            try {
+              localStorage.setItem('gowithus_last_flight_sync_v1', data.synced_at)
+            } catch {}
+          }
+        }
       }
     } catch {
       // Ignore network errors
