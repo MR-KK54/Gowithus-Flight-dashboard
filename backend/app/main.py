@@ -2224,9 +2224,9 @@ def notify_visa_status(
         recipients,
         cc=["info@gowithus.in"],
         html_body=html_body,
-        reply_to=caller_email or visa_from_email,
+        reply_to=visa_from_email,
         from_email=visa_from_email,
-        from_name=caller_name or "Go With Us Holidays",
+        from_name="Go With Us Holidays",
         smtp_override=(
             caller_meta.get("smtp")
             if caller_email == visa_from_email and isinstance(caller_meta.get("smtp"), dict)
