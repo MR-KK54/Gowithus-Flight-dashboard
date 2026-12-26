@@ -1879,7 +1879,9 @@ def _send_smtp_email(
     msg["From"] = smtp_from
     msg["To"] = ", ".join(recipients)
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=smtp_user.split("@")[-1] if "@" in smtp_user else "gowithus.in")
+    msg_domain = smtp_user.split("@")[-1] if "@" in smtp_user else "gowithus.in"
+    msg["Message-ID"] = make_msgid(domain=msg_domain)
+    msg["X-Entity-Ref-ID"] = make_msgid(domain=msg_domain)
     if cc_list:
         msg["Cc"] = ", ".join(cc_list)
     if reply_to:
@@ -1888,7 +1890,7 @@ def _send_smtp_email(
         msg["Reply-To"] = clean_from_email
     elif smtp_user:
         msg["Reply-To"] = smtp_user
-    plain_footer = "\n\n--\nGoWithUs\nhttps://gowithus.in"
+    plain_footer = "\n\nGoWithUs\nhttps://gowithus.in"
     final_body = body if "gowithus.in" in (body or "").lower() else f"{body}{plain_footer}"
     msg.set_content(final_body)
     if html_body:
@@ -2012,6 +2014,7 @@ def _build_visa_email_html(
         step_lvl = 1
 
     app_ref = esc(str(getattr(payload, "application_number", "") or "").strip() or "GWU001")
+    sent_stamp = (datetime.utcnow() + timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %I:%M:%S %p")
 
     progress_html = ""
     if step_lvl > 0:
@@ -2127,6 +2130,7 @@ def _build_visa_email_html(
                 <div style="font-weight:700;color:#0f172a;font-size:12px;">Go With Us Holidays</div>
                 <div style="color:#475569;text-decoration:none;"><a style="color:#475569 !important;text-decoration:none !important;cursor:default;"><span>401,</span> <span>D.B</span> <span>R&#8203;oad,</span> <span>RS</span> <span>Puram,</span> <span>Coimbatore</span> <span>-</span> <span>641&#8203;002</span></a></div>
                 <div style="color:#475569;text-decoration:none;"><a style="color:#475569 !important;text-decoration:none !important;cursor:default;">Ph : 0422&#8203; 4355&#8203;953 / 5</a></div>
+                <div style="margin-top:4px;font-size:10px;color:#94a3b8;">Updated: {esc(sent_stamp)}</div>
               </div>
             </td>
           </tr>
