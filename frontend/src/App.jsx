@@ -3089,10 +3089,12 @@ function PassportDashboard({
                 setIsLeaveModalOpen(true)
               }}
               title="Leave Tracker"
-              className="group relative inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700/70 hover:text-white"
+              className="group relative inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-gradient-to-r from-sky-500/20 via-blue-500/20 to-indigo-500/20 px-3 py-1 text-xs font-semibold text-white shadow-[0_2px_12px_-2px_rgba(56,189,248,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300/60 hover:from-sky-500/30 hover:via-blue-500/30 hover:to-indigo-500/30 hover:shadow-[0_4px_18px_-2px_rgba(56,189,248,0.45)]"
             >
-              <CalendarClock className="h-3.5 w-3.5 text-slate-300 transition group-hover:text-white" />
-              <span className="hidden sm:inline">Leave Tracker</span>
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-400/20 text-sky-300 ring-1 ring-sky-300/30 transition group-hover:bg-sky-400/30 group-hover:text-white">
+                <CalendarClock className="h-3 w-3" />
+              </span>
+              <span className="hidden tracking-wide sm:inline">Leave Tracker</span>
               {isSuperAdmin && leaveRequests.filter((r) => r.status === 'pending').length > 0 && (
                 <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white shadow-xs">
                   {leaveRequests.filter((r) => r.status === 'pending').length}
