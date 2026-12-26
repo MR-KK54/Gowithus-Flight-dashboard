@@ -5255,7 +5255,7 @@ function PassportDashboard({
       {/* Leave Request & Permission Modal */}
       {isLeaveModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl flex flex-col">
+          <div className="flex h-[84vh] max-h-[680px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl">
             <div className="flex items-center justify-between bg-[#0F172A] px-5 py-3.5 text-white">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2474E5]/20 text-sky-300">
@@ -5276,7 +5276,7 @@ function PassportDashboard({
               </button>
             </div>
 
-            <div className="overflow-y-auto p-5 space-y-4">
+            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {(() => {
                 const stats = !isSuperAdmin
                   ? getMonthlyLeaveStats(normalizedUserEmail || userEmail, leaveDraft.date)
@@ -5422,7 +5422,7 @@ function PassportDashboard({
                 }}
                 className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs"
               >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <span className="block text-xs font-semibold text-slate-700">
                       Request Type
@@ -5458,53 +5458,62 @@ function PassportDashboard({
                       className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2474E5]"
                     />
                   </label>
-                </div>
-                {leaveDraft.type === 'Permission' && (() => {
-                  const parsed = parsePermissionTimeWindow(leaveDraft.timeRange)
-                  return (
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-700">
-                          Time Window
-                        </span>
-                        {parsed.valid && (
-                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#1D63C8]">
-                            {parsed.hours} {parsed.hours === 1 ? 'hr' : 'hrs'}
+                  {(() => {
+                    const isPerm = leaveDraft.type === 'Permission'
+                    const parsed = isPerm
+                      ? parsePermissionTimeWindow(leaveDraft.timeRange)
+                      : { valid: false, hours: 0 }
+                    return (
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-slate-700">
+                            Time Window
                           </span>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        required
-                        value={leaveDraft.timeRange}
-                        onChange={(e) => {
-                          const formattedVal = autoFormatPermissionInput(
-                            e.target.value,
-                            leaveDraft.timeRange
-                          )
-                          const res = parsePermissionTimeWindow(formattedVal)
-                          setLeaveDraft((prev) => ({
-                            ...prev,
-                            timeRange: formattedVal,
-                            durationHours: res.valid ? String(res.hours) : '0',
-                          }))
-                        }}
-                        onBlur={() => {
-                          const res = parsePermissionTimeWindow(leaveDraft.timeRange)
-                          if (res.valid) {
+                          {isPerm && parsed.valid && (
+                            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#1D63C8]">
+                              {parsed.hours} {parsed.hours === 1 ? 'hr' : 'hrs'}
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          required={isPerm}
+                          disabled={!isPerm}
+                          value={isPerm ? leaveDraft.timeRange : ''}
+                          onChange={(e) => {
+                            const formattedVal = autoFormatPermissionInput(
+                              e.target.value,
+                              leaveDraft.timeRange
+                            )
+                            const res = parsePermissionTimeWindow(formattedVal)
                             setLeaveDraft((prev) => ({
                               ...prev,
-                              timeRange: res.formatted,
-                              durationHours: String(res.hours),
+                              timeRange: formattedVal,
+                              durationHours: res.valid ? String(res.hours) : '0',
                             }))
-                          }
-                        }}
-                        placeholder="10:00 AM - 7:00 PM"
-                        className="mt-1 h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium uppercase text-slate-900 outline-none focus:border-[#2474E5]"
-                      />
-                    </div>
-                  )
-                })()}
+                          }}
+                          onBlur={() => {
+                            if (!isPerm) return
+                            const res = parsePermissionTimeWindow(leaveDraft.timeRange)
+                            if (res.valid) {
+                              setLeaveDraft((prev) => ({
+                                ...prev,
+                                timeRange: res.formatted,
+                                durationHours: String(res.hours),
+                              }))
+                            }
+                          }}
+                          placeholder={isPerm ? '10:00 AM - 7:00 PM' : 'Full Day'}
+                          className={`mt-1 h-[36px] w-full rounded-lg border px-3 text-xs font-medium outline-none ${
+                            isPerm
+                              ? 'border-slate-300 bg-white uppercase text-slate-900 focus:border-[#2474E5]'
+                              : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                          }`}
+                        />
+                      </div>
+                    )
+                  })()}
+                </div>
                 {(() => {
                   const previewRule = computeLeaveRuleTag(
                     normalizedUserEmail || userEmail,
