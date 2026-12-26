@@ -1213,9 +1213,9 @@ export default function VisaSection({
                     {entry.note && <span className="text-slate-600">{entry.note}</span>}
                   </div>
                   <div className="flex items-center gap-2.5">
-                    {(entry.updated_by || liveVisa.updated_by || liveVisa.created_by) && (
+                    {(entry.updated_by || liveVisa.updated_by || liveVisa.created_by || currentUserName) && (
                       <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {entry.updated_by || liveVisa.updated_by || liveVisa.created_by}
+                        {entry.updated_by || liveVisa.updated_by || liveVisa.created_by || currentUserName}
                       </span>
                     )}
                     <span className="text-[11px] font-medium text-slate-500">
