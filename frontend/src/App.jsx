@@ -4112,6 +4112,7 @@ function PassportDashboard({
               visas={visaRecords}
               records={confirmedRecords}
               countries={countries}
+              currentUserName={displayUserName || userName || normalizedUserEmail || userEmail}
               initialStatusFilter={visaStatusFilter}
               initialViewingVisa={initialViewingVisa}
               initialOpenAdd={visaOpenAdd}

@@ -114,6 +114,7 @@ export default function VisaSection({
   visas = [],
   records = [],
   countries = [],
+  currentUserName = '',
   initialStatusFilter = 'ALL',
   initialViewingVisa = null,
   initialOpenAdd = false,
@@ -540,6 +541,7 @@ export default function VisaSection({
         stage: nextStage,
         timestamp: new Date().toLocaleString(),
         note: comment,
+        ...(currentUserName ? { updated_by: currentUserName } : {}),
       })
     }
     return hist
@@ -1210,9 +1212,16 @@ export default function VisaSection({
                     </span>
                     {entry.note && <span className="text-slate-600">{entry.note}</span>}
                   </div>
-                  <span className="text-[11px] font-medium text-slate-500">
-                    {entry.timestamp}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    {(entry.updated_by || liveVisa.updated_by || liveVisa.created_by) && (
+                      <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                        {entry.updated_by || liveVisa.updated_by || liveVisa.created_by}
+                      </span>
+                    )}
+                    <span className="text-[11px] font-medium text-slate-500">
+                      {entry.timestamp}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
