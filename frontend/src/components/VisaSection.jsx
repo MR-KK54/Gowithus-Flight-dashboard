@@ -1152,18 +1152,13 @@ export default function VisaSection({
                   <tr>
                     <th className="px-3 py-2">Stage</th>
                     <th className="px-3 py-2">Remarks</th>
-                    <th className="px-3 py-2">Processing Person</th>
-                    <th className="px-3 py-2">Email Log</th>
-                    <th className="px-3 py-2 text-right">Date &amp; Time</th>
+                    <th className="px-3 py-2 text-right">Processed on</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {historyList.map((entry, i) => {
                     const processorName =
-                      entry.updated_by || liveVisa.updated_by || liveVisa.created_by || '—'
-                    const emailLog = entry.email_log || '—'
-                    const isSent = emailLog.toLowerCase().startsWith('sent')
-                    const isFailed = emailLog.toLowerCase().includes('fail')
+                      entry.updated_by || liveVisa.updated_by || liveVisa.created_by || ''
                     return (
                       <tr key={`${entry.stage}-${i}`} className="hover:bg-slate-50/70">
                         <td className="whitespace-nowrap px-3 py-2">
@@ -1176,28 +1171,13 @@ export default function VisaSection({
                           </span>
                         </td>
                         <td className="px-3 py-2 text-slate-600">{entry.note || '—'}</td>
-                        <td className="whitespace-nowrap px-3 py-2 font-semibold text-slate-800">
-                          {processorName}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2">
-                          {emailLog !== '—' ? (
-                            <span
-                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                isSent
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : isFailed
-                                    ? 'bg-red-50 text-red-700'
-                                    : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {emailLog}
+                        <td className="whitespace-nowrap px-3 py-2 text-right text-[11px]">
+                          {processorName && (
+                            <span className="mr-2 rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-800">
+                              {processorName}
                             </span>
-                          ) : (
-                            <span className="text-slate-400">—</span>
                           )}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right text-[11px] font-medium text-slate-500">
-                          {entry.timestamp}
+                          <span className="font-medium text-slate-500">{entry.timestamp}</span>
                         </td>
                       </tr>
                     )
